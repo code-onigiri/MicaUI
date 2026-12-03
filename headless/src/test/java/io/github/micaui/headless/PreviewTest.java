@@ -18,6 +18,73 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PreviewTest {
     @Test
+    void defaultWasherPreviewStartsWithClosedWindowsAndEmptySlots(@TempDir Path directory) throws IOException {
+        Preview.main(new String[] {directory.toString()});
+        String json = Files.readString(directory.resolve("layout.json"));
+        assertFalse(json.contains("\"id\":\"service-slot\""));
+        assertFalse(json.contains("\"id\":\"info-body\""));
+        assertTrue(json.contains("PREVIEW_SLOT_CONTENT_UNAVAILABLE"));
+        assertFalse(json.contains("Item symbols approximate the native renderer."));
+    }
+
+    @Test
+    void relayoutAndArbitraryPreviewsDoNotInventSlotItems(@TempDir Path directory) throws IOException {
+        var result = Preview.render(200, 160, 1, io.github.micaui.core.RelayoutDemoUi::open,
+                session -> {}, io.github.micaui.core.Theme.VANILLA);
+        Rect slot = result.frame().view("input").bounds();
+        assertEquals(0xff8b8b8b, result.image().getRGB(slot.x() + 9, slot.y() + 9));
+        assertTrue(result.layoutJson().contains("PREVIEW_SLOT_CONTENT_UNAVAILABLE"));
+        Preview.main(new String[] {"--relayout", directory.toString()});
+        var cliImage = ImageIO.read(directory.resolve("screenshot.png").toFile());
+        assertEquals(0xff8b8b8b, cliImage.getRGB((161 + 9) * 2, (61 + 9) * 2));
+    }
+
+    @Test
+    void fallbackTextStaysInsideItsLabelBounds() {
+        var result = Preview.render(200, 160, 1, io.github.micaui.core.RelayoutDemoUi::open,
+                session -> {}, io.github.micaui.core.Theme.VANILLA);
+        Rect label = result.frame().view("title").bounds();
+        int darkRows = 0;
+        for (int y = label.y(); y < label.bottom(); y++) {
+            boolean dark = false;
+            for (int x = label.x(); x < label.right(); x++) {
+                int color = result.image().getRGB(x, y) & 0xffffff;
+                if (color < 0x606060) { dark = true; break; }
+            }
+            if (dark) darkRows++;
+        }
+        assertTrue(darkRows >= 5, "Fallback text was clipped to only " + darkRows + " rows");
+    }
+
+    @Test
+    void arbitraryPreviewCanUseClientFontForMeasurementAndDrawing(@TempDir Path directory) throws IOException {
+        Path jar = directory.resolve("client.jar");
+        var atlas = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+        atlas.setRGB(8, 32, 0xffffffff); // A: one-pixel glyph and one-pixel advance
+        try (var zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+            writeTexture(zip, "container/furnace.png", 256, 256, 0xff123456);
+            writeTexture(zip, "sprites/container/furnace/burn_progress.png", 24, 16, 0xff123456);
+            zip.putNextEntry(new ZipEntry("assets/minecraft/textures/font/ascii.png"));
+            ImageIO.write(atlas, "png", zip);
+            zip.closeEntry();
+        }
+        var result = Preview.render(80, 60, 1, textWidth -> {
+            var root = io.github.micaui.core.UI.panel("root").padding(4)
+                    .children(io.github.micaui.core.UI.label("label", "AA"),
+                            io.github.micaui.core.UI.label("mixed", "A水A")).build();
+            return new io.github.micaui.core.UiSession(java.util.List.of(
+                    new io.github.micaui.core.UiSession.Window("main", "", root, 0, 0, false)), textWidth);
+        }, session -> {}, io.github.micaui.core.Theme.VANILLA, jar);
+        Rect label = result.frame().view("label").bounds();
+        assertEquals(4, label.width());
+        assertEquals(0xff2f2f2f, result.image().getRGB(label.x(), label.y() + 1));
+        assertFalse(result.layoutJson().contains("Text uses the system font fallback."));
+        Rect mixed = result.frame().view("mixed").bounds();
+        assertEquals(0xff2f2f2f, result.image().getRGB(mixed.x(), mixed.y() + 1));
+        assertTrue(result.layoutJson().contains("Non-ASCII text uses the system font fallback."));
+    }
+
+    @Test
     void arbitraryCustomWidgetCanBeRenderedAndInspected(@TempDir Path directory) throws IOException {
         var widget = new io.github.micaui.core.CustomWidget() {
             public Size measure(java.util.function.ToIntFunction<String> width) { return new Size(12, 10); }
@@ -119,8 +186,8 @@ class PreviewTest {
     void fixtureProducesRepeatablePngAndLayoutMetadata(@TempDir Path directory) throws IOException {
         Path first = directory.resolve("first");
         Path second = directory.resolve("second");
-        Preview.main(new String[] {first.toString()});
-        Preview.main(new String[] {second.toString()});
+        Preview.main(new String[] {"--washer-fixture", first.toString()});
+        Preview.main(new String[] {"--washer-fixture", second.toString()});
 
         Path png = first.resolve("screenshot.png");
         var image = ImageIO.read(png.toFile());

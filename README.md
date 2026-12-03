@@ -9,6 +9,7 @@ JDK 21 が必要です。Windows では `gradlew.bat` を使います。初回�
 ```sh
 ./gradlew build
 ./gradlew -PheadlessOnly :core:test :headless:test :headless:preview
+./gradlew -PheadlessOnly :headless:previewWasherFixture
 ./gradlew -PheadlessOnly :headless:previewFurnace
 ./gradlew -PheadlessOnly :headless:previewResources
 ./gradlew -PheadlessOnly :headless:previewRelayout
@@ -16,7 +17,9 @@ JDK 21 が必要です。Windows では `gradlew.bat` を使います。初回�
 ```
 
 - プレビューは `headless/build/micaui/washer/screenshot.png` と `layout.json` に出力します。JSON の `windows` は奥から手前の順です。Widget の `visible` は描画対象かどうかを示します。スロットでは入力可能かどうかにも対応します。
-- 標準ボタン、かまどの進捗矢印、ASCII 文字を公式素材でプレビューするには、`:headless:preview` に `-PminecraftClientJar=/path/to/1.21.1.jar` を追加します。ローカルのクライアント JAR から読み取ります。JAR を省いた場合は近似描画、ASCII 以外の文字はシステムフォントを使います。
+- 既定の Washer プレビューは、空のインベントリと閉じた追加ウィンドウで始まります。仮アイテムと開いたウィンドウを確認するときは `:headless:previewWasherFixture` を使います。
+- Gradle のプレビューは、NeoForge のキャッシュまたは通常の Minecraft インストールに 1.21.1 のクライアント JAR があれば、そこから標準ボタン・かまどの矢印・ASCII フォントを読み取ります。`-PminecraftClientJar=/path/to/1.21.1.jar` で明示的にも指定できます。見つからない場合は近似描画し、`-PmicauiApproximate` でも近似描画を選べます。ASCII 以外はシステムフォントによる近似です。
+- Java から `Preview.render` を使う場合は、最後の引数にクライアント JAR の `Path` を渡すオーバーロードで同じアセットを利用できます。省略した場合は近似描画です。独自 UI のスロットには、プレビュー用のアイテムを自動挿入しません。
 - Minecraft ではワールドに入り、チャットで `/micaui_demo` を実行します。手持ちのアイテムを入力・サービススロットに移せます。`Service`、`Info` と右側の `S` タブでウィンドウを開き、タイトルバーで移動し、`x` または Esc で閉じます。Service は右下をドラッグしてサイズを変更でき、タイトルバーの `p` で位置を固定できます。`Dialog` と `Menu` は Modal と Popup を試せます。
 - 通常のかまどを見ながら `/micaui_furnace` を実行すると、実際の精錬と連動する MicaUI の画面が開きます。
 - `/micaui_resources` は、サーバー上のサンプルタンクと蓄電量を表示します。

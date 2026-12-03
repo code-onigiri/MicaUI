@@ -34,6 +34,16 @@ public final class Preview {
 
     private Preview() {}
 
+    private enum SlotFixture { NONE, WASHER, FURNACE }
+
+    private record Assets(FurnaceArrow arrow, BitmapFont font, ButtonSprite button) {
+        static Assets load(Path clientJar) throws IOException {
+            try (ZipFile jar = new ZipFile(clientJar.toFile())) {
+                return new Assets(FurnaceArrow.load(jar), BitmapFont.load(jar), ButtonSprite.load(jar));
+            }
+        }
+    }
+
     /** Reusable CPU preview; font and vanilla sprite rendering are approximate. */
     public record Result(BufferedImage image, UiSession.Frame frame, String layoutJson) {
         public void save(Path directory) throws IOException {
@@ -45,6 +55,18 @@ public final class Preview {
 
     public static Result render(int width, int height, int scale,
             Function<ToIntFunction<String>, UiSession> factory, Consumer<UiSession> setup, Theme theme) {
+        return renderWithAssets(width, height, scale, factory, setup, theme, new Assets(null, null, null));
+    }
+
+    /** Uses an installed Minecraft 1.21.1 client JAR for font and GUI textures. */
+    public static Result render(int width, int height, int scale,
+            Function<ToIntFunction<String>, UiSession> factory, Consumer<UiSession> setup, Theme theme,
+            Path clientJar) throws IOException {
+        return renderWithAssets(width, height, scale, factory, setup, theme, Assets.load(clientJar));
+    }
+
+    private static Result renderWithAssets(int width, int height, int scale,
+            Function<ToIntFunction<String>, UiSession> factory, Consumer<UiSession> setup, Theme theme, Assets assets) {
         if (width <= 0 || height <= 0 || scale <= 0) throw new IllegalArgumentException("Invalid preview dimensions");
         var image = new BufferedImage(Math.multiplyExact(width, scale), Math.multiplyExact(height, scale), BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = image.createGraphics();
@@ -53,7 +75,7 @@ public final class Preview {
             graphics.setFont(new Font(Font.DIALOG, Font.PLAIN, 9));
             graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-            Raster raster = new Raster(graphics, null, null, null, false);
+            Raster raster = new Raster(graphics, assets.arrow(), assets.font(), assets.button(), SlotFixture.NONE);
             raster.fill(new Rect(0, 0, width, height), 0xff262a30);
             UiSession session = factory.apply(raster::textWidth);
             try {
@@ -62,7 +84,8 @@ public final class Preview {
                 session.applyPendingLayout();
                 UiSession.Frame frame = session.frame();
                 Painter.draw(frame, raster, 0, session.focusIndicatorId(), theme);
-                return new Result(image, frame, layoutJson(frame, false, false, false, false, width, height, scale));
+                return new Result(image, frame, layoutJson(frame, assets.arrow() != null, assets.font() != null,
+                        assets.button() != null, false, false, width, height, scale));
             } finally {
                 session.dispose();
             }
@@ -76,25 +99,20 @@ public final class Preview {
             case "--furnace" -> "furnace";
             case "--resources" -> "resources";
             case "--relayout" -> "relayout";
+            case "--washer-fixture" -> "washer-fixture";
             default -> "washer";
         };
         boolean furnace = sample.equals("furnace");
         int first = sample.equals("washer") ? 0 : 1;
         if (args.length > first + 2) {
             throw new IllegalArgumentException(
-                    "Usage: Preview [--furnace|--resources|--relayout] [output-directory] [minecraft-client-jar]");
+                    "Usage: Preview [--furnace|--resources|--relayout|--washer-fixture] [output-directory] [minecraft-client-jar]");
         }
         Path directory = args.length > first ? Path.of(args[first])
                 : Path.of("build/micaui", sample);
-        FurnaceArrow furnaceArrow = null;
-        BitmapFont bitmapFont = null;
-        ButtonSprite buttonSprite = null;
+        Assets assets = new Assets(null, null, null);
         if (args.length == first + 2) {
-            try (ZipFile jar = new ZipFile(Path.of(args[first + 1]).toFile())) {
-                furnaceArrow = FurnaceArrow.load(jar);
-                bitmapFont = BitmapFont.load(jar);
-                buttonSprite = ButtonSprite.load(jar);
-            }
+            assets = Assets.load(Path.of(args[first + 1]));
         }
         Files.createDirectories(directory);
         BufferedImage image = new BufferedImage(WIDTH * SCALE, HEIGHT * SCALE, BufferedImage.TYPE_INT_RGB);
@@ -105,7 +123,8 @@ public final class Preview {
             graphics.setFont(new Font(Font.DIALOG, Font.PLAIN, 9));
             graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-            Raster raster = new Raster(graphics, furnaceArrow, bitmapFont, buttonSprite, furnace);
+            SlotFixture fixture = furnace ? SlotFixture.FURNACE : sample.equals("washer-fixture") ? SlotFixture.WASHER : SlotFixture.NONE;
+            Raster raster = new Raster(graphics, assets.arrow(), assets.font(), assets.button(), fixture);
             raster.fill(new Rect(0, 0, WIDTH, HEIGHT), 0xff262a30);
             UiSession session = switch (sample) {
                 case "furnace" -> FurnaceUi.open(raster::textWidth, Binding.constant(0.45), Binding.constant(0.65));
@@ -116,7 +135,7 @@ public final class Preview {
                 default -> WasherUi.open(raster::textWidth);
             };
             session.resize(WIDTH, HEIGHT);
-            if (sample.equals("washer")) {
+            if (sample.equals("washer-fixture")) {
                 placeWasherWindows(session);
             }
             frame = session.frame();
@@ -128,8 +147,9 @@ public final class Preview {
             throw new IOException("PNG encoder unavailable");
         }
         Files.writeString(directory.resolve("layout.json"),
-                layoutJson(frame, furnaceArrow != null, bitmapFont != null, buttonSprite != null,
-                        furnace && (furnaceArrow == null || furnaceArrow.flame() == null)));
+                layoutJson(frame, assets.arrow() != null, assets.font() != null, assets.button() != null,
+                        furnace && (assets.arrow() == null || assets.arrow().flame() == null),
+                        furnace || sample.equals("washer-fixture")));
         System.out.println(directory.toAbsolutePath());
     }
 
@@ -151,12 +171,13 @@ public final class Preview {
     }
 
     private static String layoutJson(UiSession.Frame frame, boolean hasFurnaceArrow, boolean hasBitmapFont,
-                                     boolean hasButtonSprite, boolean fallbackFuel) {
-        return layoutJson(frame, hasFurnaceArrow, hasBitmapFont, hasButtonSprite, fallbackFuel, WIDTH, HEIGHT, SCALE);
+                                     boolean hasButtonSprite, boolean fallbackFuel, boolean hasItemFixture) {
+        return layoutJson(frame, hasFurnaceArrow, hasBitmapFont, hasButtonSprite, fallbackFuel, hasItemFixture, WIDTH, HEIGHT, SCALE);
     }
 
     private static String layoutJson(UiSession.Frame frame, boolean hasFurnaceArrow, boolean hasBitmapFont,
-                                     boolean hasButtonSprite, boolean fallbackFuel, int width, int height, int scale) {
+                                     boolean hasButtonSprite, boolean fallbackFuel, boolean hasItemFixture,
+                                     int width, int height, int scale) {
         StringJoiner windows = new StringJoiner(",\n    ");
         for (UiSession.WindowView window : frame.windows()) {
             windows.add("{\"id\":" + quote(window.id()) + ",\"bounds\":" + rect(window.bounds())
@@ -164,12 +185,21 @@ public final class Preview {
         }
         StringJoiner views = new StringJoiner(",\n    ");
         StringJoiner diagnostics = new StringJoiner(",\n    ");
-        diagnostics.add("{\"code\":\"PREVIEW_APPROXIMATION\",\"message\":"
-                + quote("Item symbols approximate the native renderer."
-                        + (hasButtonSprite ? "" : " Button skin uses fallback drawing.")
-                        + (hasBitmapFont ? "" : " Text uses the system font fallback.")
-                        + (hasFurnaceArrow ? "" : " Furnace arrow uses fallback drawing.")
-                        + (fallbackFuel ? " Fuel indicator uses fallback drawing." : "")) + "}");
+        boolean nonAscii = hasBitmapFont && (frame.views().stream().anyMatch(view -> !ascii(view.node().text()))
+                || frame.windows().stream().anyMatch(window -> !ascii(window.title())));
+        String approximations = (hasItemFixture ? "Item symbols approximate the native renderer." : "")
+                + (hasButtonSprite ? "" : " Button skin uses fallback drawing.")
+                + (hasBitmapFont ? "" : " Text uses the system font fallback.")
+                + (nonAscii ? " Non-ASCII text uses the system font fallback." : "")
+                + (hasFurnaceArrow ? "" : " Furnace arrow uses fallback drawing.")
+                + (fallbackFuel ? " Fuel indicator uses fallback drawing." : "");
+        if (!approximations.isBlank()) {
+            diagnostics.add("{\"code\":\"PREVIEW_APPROXIMATION\",\"message\":" + quote(approximations.strip()) + "}");
+        }
+        if (!hasItemFixture && frame.views().stream().anyMatch(view -> view.visible() && view.node().kind() == UI.Kind.SLOT)) {
+            diagnostics.add("{\"code\":\"PREVIEW_SLOT_CONTENT_UNAVAILABLE\",\"message\":"
+                    + quote("Slot contents are not supplied; slots are empty in the preview.") + "}");
+        }
         for (UiSession.View view : frame.views()) {
             String support = view.node().kind() == UI.Kind.CUSTOM ? view.node().customWidget().previewSupport().name() : null;
             views.add("{\"id\":" + quote(view.node().id()) + ",\"kind\":" + quote(view.node().kind().name())
@@ -207,6 +237,10 @@ public final class Preview {
     private static String rect(Rect b) {
         return "{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}"
                 .formatted(b.x(), b.y(), b.width(), b.height());
+    }
+
+    private static boolean ascii(String text) {
+        return text.chars().allMatch(ch -> ch >= 32 && ch <= 126);
     }
 
     private static String quote(String value) {
@@ -257,7 +291,7 @@ public final class Preview {
     }
 
     private record Raster(Graphics2D graphics, FurnaceArrow furnaceArrow, BitmapFont bitmapFont,
-                          ButtonSprite buttonSprite, boolean furnace) implements Painter {
+                          ButtonSprite buttonSprite, SlotFixture fixture) implements Painter {
         @Override
         public boolean isHeadless() { return true; }
         @Override
@@ -272,8 +306,16 @@ public final class Preview {
         }
 
         private int textWidth(String value) {
-            return bitmapFont != null && bitmapFont.supports(value)
-                    ? bitmapFont.width(value) : graphics.getFontMetrics().stringWidth(value);
+            if (bitmapFont == null) return graphics.getFontMetrics().stringWidth(value);
+            int width = 0;
+            for (int start = 0; start < value.length();) {
+                boolean bitmap = isBitmap(value.codePointAt(start));
+                int end = runEnd(value, start, bitmap);
+                String run = value.substring(start, end);
+                width += bitmap ? bitmapFont.width(run) : graphics.getFontMetrics().stringWidth(run);
+                start = end;
+            }
+            return width;
         }
 
         @Override
@@ -284,11 +326,35 @@ public final class Preview {
 
         @Override
         public void text(String value, int x, int y, int argb, boolean shadow) {
-            if (bitmapFont != null && bitmapFont.supports(value)) {
-                bitmapFont.draw(graphics, value, x, y, argb, shadow);
+            if (bitmapFont != null) {
+                for (int start = 0; start < value.length();) {
+                    boolean bitmap = isBitmap(value.codePointAt(start));
+                    int end = runEnd(value, start, bitmap);
+                    String run = value.substring(start, end);
+                    if (bitmap) bitmapFont.draw(graphics, run, x, y, argb, shadow);
+                    else drawFallback(run, x, y, argb, shadow);
+                    x += bitmap ? bitmapFont.width(run) : graphics.getFontMetrics().stringWidth(run);
+                    start = end;
+                }
                 return;
             }
-            int baseline = y + graphics.getFontMetrics().getAscent();
+            drawFallback(value, x, y, argb, shadow);
+        }
+
+        private static boolean isBitmap(int codePoint) { return codePoint >= 32 && codePoint <= 126; }
+
+        private static int runEnd(String value, int start, boolean bitmap) {
+            int end = start;
+            while (end < value.length() && isBitmap(value.codePointAt(end)) == bitmap) {
+                end += Character.charCount(value.codePointAt(end));
+            }
+            return end;
+        }
+
+        private void drawFallback(String value, int x, int y, int argb, boolean shadow) {
+            // Java's logical font metrics include extra ascent above the visible glyphs.
+            // Position the fallback glyphs inside Minecraft's 8-pixel text box.
+            int baseline = y + Math.max(0, graphics.getFontMetrics().getAscent() - 5);
             if (shadow) {
                 graphics.setColor(new Color(0xff282828, true));
                 graphics.drawString(value, x + 1, baseline + 1);
@@ -338,7 +404,8 @@ public final class Preview {
 
         @Override
         public void slotContents(int slotId, Rect b) {
-            if (furnace) {
+            if (fixture == SlotFixture.NONE) return;
+            if (fixture == SlotFixture.FURNACE) {
                 switch (slotId) {
                     case FurnaceUi.INPUT -> item(b, 0xffaf8061, "5");
                     case FurnaceUi.FUEL -> item(b, 0xff363437, "");

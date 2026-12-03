@@ -4,7 +4,7 @@ dependencies { implementation project(':core') }
 
 application { mainClass = 'io.github.micaui.headless.Preview' }
 
-['preview': 'washer', 'previewFurnace': 'furnace', 'previewResources': 'resources', 'previewRelayout': 'relayout'].each { taskName, sample ->
+['preview': 'washer', 'previewWasherFixture': 'washer-fixture', 'previewFurnace': 'furnace', 'previewResources': 'resources', 'previewRelayout': 'relayout'].each { taskName, sample ->
     tasks.register(taskName, JavaExec) {
         dependsOn classes
         classpath = sourceSets.main.runtimeClasspath
@@ -15,6 +15,13 @@ application { mainClass = 'io.github.micaui.headless.Preview' }
         }
         args layout.buildDirectory.dir("micaui/${sample}").get().asFile.absolutePath
         def clientJar = providers.gradleProperty('minecraftClientJar').getOrNull()
+        if (clientJar == null && !providers.gradleProperty('micauiApproximate').isPresent()) {
+            def candidates = [
+                new File(gradle.gradleUserHomeDir, 'caches/neoformruntime/artifacts/minecraft_1.21.1_client.jar'),
+                new File(System.getProperty('user.home'), '.minecraft/versions/1.21.1/1.21.1.jar')
+            ]
+            clientJar = candidates.find { it.isFile() }?.absolutePath
+        }
         if (clientJar != null) {
             args clientJar
         }
