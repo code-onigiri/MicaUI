@@ -1,0 +1,28 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+dependencies { api project(':core') }
+
+neoForge {
+    version = '21.1.268'
+    accessTransformers.from 'src/main/resources/META-INF/accesstransformer.cfg'
+    runs {
+        client { client() }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+    mods {
+        micaui {
+            sourceSet sourceSets.main
+            sourceSet project(':core').sourceSets.main
+        }
+    }
+}
+
+tasks.named('jar', Jar) {
+    from project(':core').sourceSets.main.output
+}

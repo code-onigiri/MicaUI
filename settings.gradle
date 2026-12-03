@@ -1,0 +1,12 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+    }
+}
+
+rootProject.name = 'micaui'
+include 'core', 'headless'
+if (!providers.gradleProperty('headlessOnly').isPresent()) {
+    include 'neoforge'
+}

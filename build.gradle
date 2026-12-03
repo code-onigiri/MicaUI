@@ -1,0 +1,28 @@
+subprojects {
+    group = 'io.github.micaui'
+    version = '0.1.0-phase2'
+
+    plugins.withId('java') {
+        java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+        tasks.withType(JavaCompile).configureEach {
+            options.encoding = 'UTF-8'
+        }
+        repositories {
+            mavenCentral()
+        }
+    }
+}
+
+configure([project(':core'), project(':headless')]) {
+    plugins.withId('java') {
+        dependencies {
+            testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+            testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+        }
+
+        tasks.named('test', Test) {
+            useJUnitPlatform()
+            systemProperty 'java.awt.headless', 'true'
+        }
+    }
+}

@@ -1,0 +1,22 @@
+plugins { id 'application' }
+
+dependencies { implementation project(':core') }
+
+application { mainClass = 'io.github.micaui.headless.Preview' }
+
+['preview': 'washer', 'previewFurnace': 'furnace', 'previewResources': 'resources'].each { taskName, sample ->
+    tasks.register(taskName, JavaExec) {
+        dependsOn classes
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = application.mainClass
+        systemProperty 'java.awt.headless', 'true'
+        if (sample != 'washer') {
+            args "--${sample}"
+        }
+        args layout.buildDirectory.dir("micaui/${sample}").get().asFile.absolutePath
+        def clientJar = providers.gradleProperty('minecraftClientJar').getOrNull()
+        if (clientJar != null) {
+            args clientJar
+        }
+    }
+}
