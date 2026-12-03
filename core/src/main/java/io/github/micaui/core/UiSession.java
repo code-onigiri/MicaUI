@@ -14,22 +14,31 @@ import java.util.function.ToIntFunction;
 public final class UiSession {
     private static final int HEADER = 17;
 
-    public record Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal, boolean popup, boolean sideTab) {
+    public record Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal, boolean popup, boolean sideTab, String ownerId) {
         public Window(String id, String title, UI.Node root, int x, int y, boolean floating) {
-            this(id, title, root, x, y, floating, false, false, false);
+            this(id, title, root, x, y, floating, false, false, false, null);
         }
 
         public Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal) {
-            this(id, title, root, x, y, floating, modal, false, false);
+            this(id, title, root, x, y, floating, modal, false, false, null);
         }
 
         public Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal, boolean popup) {
-            this(id, title, root, x, y, floating, modal, popup, false);
+            this(id, title, root, x, y, floating, modal, popup, false, null);
+        }
+
+        public Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal, boolean popup, boolean sideTab) {
+            this(id, title, root, x, y, floating, modal, popup, sideTab, null);
+        }
+
+        /** Popup position is relative to its owner; closing the owner closes its descendants. */
+        public static Window ownedPopup(String id, String title, UI.Node root, String ownerId, int x, int y) {
+            return new Window(id, title, root, x, y, true, false, true, false, Objects.requireNonNull(ownerId));
         }
 
         /** A permanently visible, headerless panel positioned relative to the main window. */
         public static Window sideTab(String id, UI.Node root, int x, int y) {
-            return new Window(id, "", root, x, y, true, false, false, true);
+            return new Window(id, "", root, x, y, true, false, false, true, null);
         }
 
         public Window {
@@ -39,6 +48,7 @@ public final class UiSession {
             if ((modal || popup || sideTab) && !floating || (modal && popup) || sideTab && (modal || popup)) {
                 throw new IllegalArgumentException("Modal and popup windows must be floating and mutually exclusive");
             }
+            if (ownerId != null && (!popup || ownerId.equals(id))) throw new IllegalArgumentException("Invalid popup owner: " + ownerId);
         }
     }
 
@@ -47,12 +57,15 @@ public final class UiSession {
             this(windowId, node, bounds, parentId, visible, bounds);
         }
     }
-    public record WindowView(String id, String title, Rect bounds, boolean floating, boolean modal, boolean popup) {
+    public record WindowView(String id, String title, Rect bounds, boolean floating, boolean modal, boolean popup, boolean resizable, boolean pinnable, boolean pinned) {
         public WindowView(String id, String title, Rect bounds, boolean floating) {
-            this(id, title, bounds, floating, false, false);
+            this(id, title, bounds, floating, false, false, false, false, false);
         }
         public WindowView(String id, String title, Rect bounds, boolean floating, boolean modal) {
-            this(id, title, bounds, floating, modal, false);
+            this(id, title, bounds, floating, modal, false, false, false, false);
+        }
+        public WindowView(String id, String title, Rect bounds, boolean floating, boolean modal, boolean popup) {
+            this(id, title, bounds, floating, modal, popup, false, false, false);
         }
     }
     public record Frame(List<WindowView> windows, List<View> views) {
@@ -98,7 +111,13 @@ public final class UiSession {
     private static final class WindowState {
         final Window definition;
         final Layout.Measured content;
-        final int width;
+        final int titleWidth;
+        int width;
+        int height;
+        boolean customSize;
+        boolean resizable;
+        boolean pinnable;
+        boolean pinned;
         int x;
         int y;
         boolean open;
@@ -106,15 +125,17 @@ public final class UiSession {
         WindowState(Window window, ToIntFunction<String> textWidth, boolean open) {
             definition = window;
             content = Layout.measure(window.root(), textWidth);
-            width = window.floating() && !window.sideTab() ? Math.max(content.width(), textWidth.applyAsInt(window.title()) + 26)
+            titleWidth = textWidth.applyAsInt(window.title());
+            width = window.floating() && !window.sideTab() ? Math.max(content.width(), titleWidth + 26)
                     : content.width();
+            height = content.height() + (window.floating() && !window.sideTab() ? HEADER : 0);
             x = window.x();
             y = window.y();
             this.open = open;
         }
 
         int height() {
-            return content.height() + (definition.floating() && !definition.sideTab() ? HEADER : 0);
+            return height;
         }
     }
 
@@ -122,10 +143,14 @@ public final class UiSession {
     private Rect viewport = new Rect(0, 0, 0, 0);
     private Frame frame;
     private WindowState capture;
+    private boolean resizeCapture;
+    private View customCapture;
+    private int customCaptureButton;
     private double dragX;
     private double dragY;
     private String focusedId;
     private boolean keyboardFocus;
+    private boolean disposed;
 
     public UiSession(List<Window> definitions, ToIntFunction<String> textWidth) {
         Set<String> ids = new HashSet<>();
@@ -154,6 +179,44 @@ public final class UiSession {
         if (!hasMain) {
             throw new IllegalArgumentException("A main window is required");
         }
+        for (WindowState window : windows) {
+            Set<String> owners = new HashSet<>();
+            WindowState current = window;
+            while (current.definition.ownerId() != null) {
+                if (!owners.add(current.definition.id())) throw new IllegalArgumentException("Cyclic popup ownership");
+                String ownerId = current.definition.ownerId();
+                current = windows.stream().filter(candidate -> candidate.definition.id().equals(ownerId)).findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown popup owner: " + ownerId));
+            }
+        }
+        for (WindowState window : windows) if (window.open) visitCustom(window.definition.root(), CustomWidget::mount);
+    }
+
+    private static void visitCustom(UI.Node node, Consumer<CustomWidget> operation) {
+        if (node.kind() == UI.Kind.CUSTOM) operation.accept(node.customWidget());
+        for (UI.Node child : node.children()) visitCustom(child, operation);
+    }
+
+    /** Ticks visible custom widgets once. The host calls this on its UI thread. */
+    public void tick() {
+        if (disposed) return;
+        for (View view : frame().views()) {
+            if (view.visible() && view.node().kind() == UI.Kind.CUSTOM) view.node().customWidget().tick();
+        }
+    }
+
+    /** Ends the session and releases resources held by custom widgets. */
+    public void dispose() {
+        if (disposed) return;
+        cancelDrag();
+        for (WindowState window : windows) {
+            if (window.open) visitCustom(window.definition.root(), CustomWidget::unmount);
+            visitCustom(window.definition.root(), CustomWidget::dispose);
+            window.open = false;
+        }
+        focusedId = null;
+        frame = null;
+        disposed = true;
     }
 
     private static void validate(UI.Node node, Set<String> ids, Set<Integer> slots) {
@@ -179,6 +242,59 @@ public final class UiSession {
 
     /** Position relative to the centered main window, in logical GUI pixels. */
     public record WindowPosition(int x, int y) {}
+
+    public record WindowSettings(WindowPosition position, int width, int height, boolean pinned) {
+        public WindowSettings {
+            Objects.requireNonNull(position);
+            if (width < 60 || width > 16384 || height < HEADER + 16 || height > 16384) throw new IllegalArgumentException("Invalid window size");
+        }
+    }
+
+    /** Enables optional title-bar pin and bottom-right resize controls for a floating window. */
+    public void configureWindow(String id, boolean resizable, boolean pinnable) {
+        WindowState state = state(id);
+        if (!state.definition.floating() || state.definition.sideTab() || state.definition.popup()) {
+            throw new IllegalArgumentException("Window cannot be resized or pinned: " + id);
+        }
+        state.resizable = resizable;
+        state.pinnable = pinnable;
+        int minimumWidth = Math.max(60, state.titleWidth + (pinnable ? 43 : 26));
+        if ((resizable || pinnable) && state.width < minimumWidth) {
+            state.width = minimumWidth;
+            state.customSize = true;
+        }
+        if (!pinnable) state.pinned = false;
+        frame = null;
+    }
+
+    public Map<String, WindowSettings> windowSettings() {
+        Map<String, WindowSettings> result = new LinkedHashMap<>();
+        var positions = windowPositions();
+        for (WindowState state : windows) {
+            if (positions.containsKey(state.definition.id()) && state.width >= 60 && state.width <= 16384 && state.height >= HEADER + 16 && state.height <= 16384) {
+                result.put(state.definition.id(), new WindowSettings(positions.get(state.definition.id()), state.width, state.height, state.pinned));
+            }
+        }
+        return Map.copyOf(result);
+    }
+
+    public void restoreWindowSettings(Map<String, WindowSettings> settings) {
+        Objects.requireNonNull(settings);
+        cancelDrag();
+        for (WindowState state : windows) {
+            WindowSettings value = settings.get(state.definition.id());
+            if (value == null || !state.definition.floating() || state.definition.sideTab() || state.definition.modal() || state.definition.popup()) continue;
+            state.x = value.position().x();
+            state.y = value.position().y();
+            if (state.resizable) {
+                state.width = Math.max(value.width(), Math.max(60, state.titleWidth + (state.pinnable ? 43 : 26)));
+                state.height = value.height();
+                state.customSize = true;
+            }
+            state.pinned = state.pinnable && value.pinned();
+        }
+        frame = null;
+    }
 
     public Map<String, WindowPosition> windowPositions() {
         Map<String, WindowPosition> result = new LinkedHashMap<>();
@@ -207,6 +323,7 @@ public final class UiSession {
     }
 
     public void toggle(String id) {
+        if (disposed) throw new IllegalStateException("Session is disposed");
         WindowState state = state(id);
         if (!state.definition.floating() || state.definition.sideTab()) {
             throw new IllegalArgumentException("The main window and side tabs cannot be toggled");
@@ -214,6 +331,9 @@ public final class UiSession {
         if (state.open) {
             close(state);
         } else {
+            if (state.definition.ownerId() != null && !state(state.definition.ownerId()).open) {
+                throw new IllegalStateException("Popup owner is closed: " + state.definition.ownerId());
+            }
             cancelDrag();
             if (state.definition.modal()) {
                 // A popup from the previous interaction cannot remain above a new modal.
@@ -222,6 +342,7 @@ public final class UiSession {
                 }
             }
             state.open = true;
+            visitCustom(state.definition.root(), CustomWidget::mount);
             raise(state);
         }
     }
@@ -248,10 +369,16 @@ public final class UiSession {
     }
 
     private void close(WindowState state) {
-        state.open = false;
+        if (!state.open) return;
+        for (WindowState child : windows) {
+            if (child.open && state.definition.id().equals(child.definition.ownerId())) close(child);
+        }
         if (capture == state) {
             cancelDrag();
         }
+        if (customCapture != null && customCapture.windowId().equals(state.definition.id())) cancelDrag();
+        visitCustom(state.definition.root(), CustomWidget::unmount);
+        state.open = false;
         frame = null;
     }
 
@@ -309,9 +436,29 @@ public final class UiSession {
         return true;
     }
 
+    /** Gives the currently focused custom widget a key before host-specific shortcuts. */
+    public boolean key(int key, int modifiers, Consumer<String> action) {
+        String id = focusedId();
+        View view = id == null ? null : frame().view(id);
+        return view != null && view.node().kind() == UI.Kind.CUSTOM
+                && view.node().customWidget().key(key, modifiers, action);
+    }
+
     private static boolean canFocus(Frame frame, View view) {
-        if (!view.visible() || view.node().kind() != UI.Kind.BUTTON || !view.clip().equals(view.bounds())) {
+        boolean focusable = view.node().kind() == UI.Kind.BUTTON || view.node().kind() == UI.Kind.CUSTOM
+                && view.node().customWidget().focusable();
+        if (!view.visible() || !focusable || !view.clip().equals(view.bounds())) {
             return false;
+        }
+        boolean afterTarget = false;
+        for (View later : frame.views()) {
+            if (later == view) {
+                afterTarget = true;
+            } else if (afterTarget && later.visible() && later.windowId().equals(view.windowId())
+                    && (later.node().kind() == UI.Kind.CUSTOM || later.node().kind() == UI.Kind.BUTTON || later.node().kind() == UI.Kind.SLOT)
+                    && later.clip().overlaps(view.bounds())) {
+                return false;
+            }
         }
         for (int i = frame.windows().size() - 1; i >= 0; i--) {
             WindowView window = frame.windows().get(i);
@@ -348,42 +495,83 @@ public final class UiSession {
         if (hit == null) {
             return false;
         }
+        WindowState state = state(hit.id());
+        if (button == 0 && state.resizable && hit.bounds().contains(x, y)
+                && x >= hit.bounds().right() - 8 && y >= hit.bounds().bottom() - 8) {
+            raise(state);
+            capture = state;
+            resizeCapture = true;
+            dragX = hit.bounds().right() - x;
+            dragY = hit.bounds().bottom() - y;
+            return true;
+        }
         if (frame().slotAt(x, y) != null) {
             // Slot gestures keep the same geometry and z-order until release.
             return false;
         }
-        WindowState state = state(hit.id());
         if (button == 0 && hit.bounds().contains(x, y) && hit.floating() && y < hit.bounds().y() + HEADER) {
             if (x >= hit.bounds().right() - HEADER) {
                 close(state);
+            } else if (state.pinnable && x >= hit.bounds().right() - 2 * HEADER) {
+                state.pinned = !state.pinned;
+                frame = null;
             } else {
                 raise(state);
-                capture = state;
-                dragX = x - hit.bounds().x();
-                dragY = y - hit.bounds().y();
+                if (!state.pinned) {
+                    capture = state;
+                    dragX = x - hit.bounds().x();
+                    dragY = y - hit.bounds().y();
+                }
             }
             return true;
         }
-        if (button == 0) {
-            for (View view : frame().views()) {
-                if (view.windowId().equals(hit.id()) && view.visible()
-                        && view.node().kind() == UI.Kind.BUTTON && view.clip().contains(x, y)) {
-                    if (canFocus(frame(), view)) {
-                        focusedId = view.node().id();
-                    }
-                    action.accept(view.node().id());
-                    return true;
+        for (View view : frame().views().reversed()) {
+            if (!view.windowId().equals(hit.id()) || !view.visible() || !view.clip().contains(x, y)) continue;
+            if (button == 0 && view.node().kind() == UI.Kind.BUTTON) {
+                if (canFocus(frame(), view)) focusedId = view.node().id();
+                action.accept(view.node().id());
+                return true;
+            }
+            if (view.node().kind() == UI.Kind.CUSTOM
+                    && view.node().customWidget().press(view.bounds().inset(view.node().padding()), x, y, button, action)) {
+                View current = frame().view(view.node().id());
+                WindowView activeWindow = frame().windowAt(x, y);
+                if (current != null && current.visible() && activeWindow != null && activeWindow.id().equals(view.windowId())) {
+                    customCapture = current;
+                    customCaptureButton = button;
+                    if (button == 0 && canFocus(frame(), current)) focusedId = current.node().id();
+                } else {
+                    view.node().customWidget().cancel();
                 }
+                return true;
             }
         }
         return hit.floating();
     }
 
     public boolean drag(double x, double y) {
+        if (customCapture != null) {
+            View current = frame().view(customCapture.node().id());
+            if (current == null || !current.visible()) {
+                cancelDrag();
+            } else {
+                current.node().customWidget().drag(current.bounds().inset(current.node().padding()), x, y, customCaptureButton);
+            }
+            return true;
+        }
         if (capture == null) {
             return false;
         }
-        Rect main = bounds(windows.getFirst());
+        if (resizeCapture) {
+            Rect current = bounds(capture);
+            int minWidth = Math.max(60, capture.titleWidth + (capture.pinnable ? 43 : 26));
+            capture.width = (int) Math.clamp(Math.round(x + dragX - current.x()), minWidth, Math.max(minWidth, Math.min(16384, viewport.width() - current.x())));
+            capture.height = (int) Math.clamp(Math.round(y + dragY - current.y()), HEADER + 16, Math.max(HEADER + 16, Math.min(16384, viewport.height() - current.y())));
+            capture.customSize = true;
+            frame = null;
+            return true;
+        }
+        Rect main = capture.definition.ownerId() == null ? bounds(windows.getFirst()) : bounds(state(capture.definition.ownerId()));
         capture.x = (int) Math.round(x - dragX) - main.x();
         capture.y = (int) Math.round(y - dragY) - main.y();
         frame = null;
@@ -391,9 +579,25 @@ public final class UiSession {
     }
 
     public boolean cancelDrag() {
-        boolean captured = capture != null;
+        boolean captured = capture != null || customCapture != null;
+        if (customCapture != null) customCapture.node().customWidget().cancel();
+        customCapture = null;
         capture = null;
+        resizeCapture = false;
         return captured;
+    }
+
+    public boolean release(double x, double y, int button) {
+        if (customCapture != null) {
+            if (button != customCaptureButton) return false;
+            View current = frame().view(customCapture.node().id());
+            View previous = customCapture;
+            customCapture = null;
+            if (current == null || !current.visible()) previous.node().customWidget().cancel();
+            else current.node().customWidget().release(current.bounds().inset(current.node().padding()), x, y, button);
+            return true;
+        }
+        return cancelDrag();
     }
 
     private Rect bounds(WindowState state) {
@@ -402,7 +606,7 @@ public final class UiSession {
         if (!state.definition.floating()) {
             return new Rect(maxX / 2, maxY / 2, state.width, state.height());
         }
-        Rect main = bounds(windows.getFirst());
+        Rect main = state.definition.ownerId() == null ? bounds(windows.getFirst()) : bounds(state(state.definition.ownerId()));
         if (state.definition.sideTab()) {
             return new Rect((int) Math.clamp((long) main.x() + state.x, Integer.MIN_VALUE, Integer.MAX_VALUE),
                     (int) Math.clamp((long) main.y() + state.y, Integer.MIN_VALUE, Integer.MAX_VALUE),
@@ -421,22 +625,38 @@ public final class UiSession {
         for (WindowState state : windows) {
             if (state.open) {
                 Window window = state.definition;
-                open.add(new WindowView(window.id(), window.title(), bounds(state), window.floating() && !window.sideTab(), window.modal(), window.popup()));
+                open.add(new WindowView(window.id(), window.title(), bounds(state), window.floating() && !window.sideTab(), window.modal(), window.popup(), state.resizable, state.pinnable, state.pinned));
             }
         }
         for (int i = 0; i < open.size(); i++) {
             WindowView window = open.get(i);
             List<Layout.Entry> entries = new ArrayList<>();
-            state(window.id()).content.arrange(window.bounds().x(),
-                    window.bounds().y() + (window.floating() ? HEADER : 0), null,
-                    viewport.intersection(window.bounds()), entries);
-            for (Layout.Entry entry : entries) {
+            WindowState state = state(window.id());
+            int contentY = window.bounds().y() + (window.floating() ? HEADER : 0);
+            if (state.customSize) {
+                state.content.arrange(new Rect(window.bounds().x(), contentY, window.bounds().width(),
+                        window.bounds().height() - (window.floating() ? HEADER : 0)), null,
+                        viewport.intersection(window.bounds()), entries);
+            } else {
+                state.content.arrange(window.bounds().x(), contentY, null, viewport.intersection(window.bounds()), entries);
+            }
+            for (int entryIndex = 0; entryIndex < entries.size(); entryIndex++) {
+                Layout.Entry entry = entries.get(entryIndex);
                 boolean visible = entry.clip().width() > 0 && entry.clip().height() > 0;
                 if (entry.node().kind() == UI.Kind.SLOT) {
                     // A native slot is atomic: hide the entire face on partial occlusion.
                     visible = visible && entry.clip().equals(entry.bounds());
                     for (int j = i + 1; visible && j < open.size(); j++) {
                         visible = !open.get(j).modal() && !open.get(j).bounds().overlaps(entry.bounds());
+                    }
+                    for (int j = entryIndex + 1; visible && j < entries.size(); j++) {
+                        Layout.Entry later = entries.get(j);
+                        if ((later.node().kind() == UI.Kind.CUSTOM || later.node().kind() == UI.Kind.BUTTON)
+                                && later.clip().overlaps(entry.bounds())) visible = false;
+                    }
+                    if (visible && window.resizable()) {
+                        Rect b = window.bounds();
+                        visible = !new Rect(b.right() - 8, b.bottom() - 8, 8, 8).overlaps(entry.bounds());
                     }
                 }
                 views.add(new View(window.id(), entry.node(), entry.bounds(), entry.parentId(), visible, entry.clip()));

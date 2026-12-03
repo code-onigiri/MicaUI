@@ -10,7 +10,7 @@ public final class UI {
 
     public enum Kind {
         PANEL, ROW, COLUMN, GRID, LABEL, BUTTON, SLOT,
-        PROGRESS_ARROW, FUEL_INDICATOR, PROGRESS_BAR, FLUID_TANK, ENERGY_BAR, RESOURCE_LABEL
+        PROGRESS_ARROW, FUEL_INDICATOR, PROGRESS_BAR, FLUID_TANK, ENERGY_BAR, RESOURCE_LABEL, CUSTOM, CUSTOM_LAYOUT
     }
 
     /** Preferred size of -1 uses the measured content size. Sizes include padding. */
@@ -30,7 +30,14 @@ public final class UI {
 
     public record Node(String id, Kind kind, String text, int padding, int gap,
                        int slotId, List<Node> children, Size width, Size height, int grow, int shrink, int columns,
-                       Binding<Double> fraction, Binding<ResourceAmount> resource, int tickDivisions) {
+                       Binding<Double> fraction, Binding<ResourceAmount> resource, int tickDivisions,
+                       CustomWidget customWidget, CustomLayout customLayout) {
+        public Node(String id, Kind kind, String text, int padding, int gap, int slotId, List<Node> children,
+                    Size width, Size height, int grow, int shrink, int columns, Binding<Double> fraction,
+                    Binding<ResourceAmount> resource, int tickDivisions) {
+            this(id, kind, text, padding, gap, slotId, children, width, height, grow, shrink, columns,
+                    fraction, resource, tickDivisions, null, null);
+        }
         public Node(String id, Kind kind, String text, int padding, int gap, int slotId, List<Node> children) {
             this(id, kind, text, padding, gap, slotId, children, Size.AUTO, Size.AUTO, 0, 0, 0, null, null, 0);
         }
@@ -58,7 +65,7 @@ public final class UI {
                 throw new IllegalArgumentException("Invalid node: " + id);
             }
             if (!children.isEmpty() && kind != Kind.PANEL && kind != Kind.ROW && kind != Kind.COLUMN
-                    && kind != Kind.GRID) {
+                    && kind != Kind.GRID && kind != Kind.CUSTOM_LAYOUT) {
                 throw new IllegalArgumentException("Leaf cannot have children: " + id);
             }
             if ((kind == Kind.FLUID_TANK || kind == Kind.ENERGY_BAR || kind == Kind.RESOURCE_LABEL) && resource == null) {
@@ -69,6 +76,9 @@ public final class UI {
             }
             if (grow < 0 || shrink < 0 || (kind == Kind.GRID ? columns < 1 : columns != 0)) {
                 throw new IllegalArgumentException("Invalid layout properties: " + id);
+            }
+            if ((kind == Kind.CUSTOM) != (customWidget != null) || (kind == Kind.CUSTOM_LAYOUT) != (customLayout != null)) {
+                throw new IllegalArgumentException("Custom implementation does not match widget kind: " + id);
             }
             if ((kind == Kind.SLOT || kind == Kind.PROGRESS_ARROW || kind == Kind.FUEL_INDICATOR)
                     && (!width.equals(Size.AUTO) || !height.equals(Size.AUTO) || grow != 0 || shrink != 0)) {
@@ -101,6 +111,22 @@ public final class UI {
 
     public static Builder button(String id, String text) {
         return new Builder(id, Kind.BUTTON, text, -1);
+    }
+
+    public static Builder custom(String id, CustomWidget widget) {
+        Builder builder = new Builder(id, Kind.CUSTOM, "", -1);
+        builder.customWidget = Objects.requireNonNull(widget);
+        return builder;
+    }
+
+    public static Builder customLayout(String id, CustomLayout layout) {
+        Builder builder = new Builder(id, Kind.CUSTOM_LAYOUT, "", -1);
+        builder.customLayout = Objects.requireNonNull(layout);
+        return builder;
+    }
+
+    public static Builder component(Component component) {
+        return Objects.requireNonNull(Objects.requireNonNull(component).create(), "Component returned null");
     }
 
     /** Binds a view to the index assigned by the server menu. */
@@ -146,7 +172,7 @@ public final class UI {
         return builder;
     }
 
-    static Builder playerInventory(int firstSlot) {
+    public static Builder playerInventory(int firstSlot) {
         Builder[] slots = new Builder[36];
         for (int i = 0; i < slots.length; i++) {
             slots[i] = slot("player-" + i, firstSlot + i);
@@ -174,6 +200,8 @@ public final class UI {
         private Binding<Double> fraction;
         private Binding<ResourceAmount> resource;
         private int tickDivisions;
+        private CustomWidget customWidget;
+        private CustomLayout customLayout;
 
         private Builder(String id, Kind kind, String text, int slotId) {
             this.id = id;
@@ -248,7 +276,7 @@ public final class UI {
         public Node build() {
             return new Node(id, kind, text, padding, gap, slotId, children,
                     new Size(width, minWidth, maxWidth), new Size(height, minHeight, maxHeight),
-                    grow, shrink, columns, fraction, resource, tickDivisions);
+                    grow, shrink, columns, fraction, resource, tickDivisions, customWidget, customLayout);
         }
     }
 }

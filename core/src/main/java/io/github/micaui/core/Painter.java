@@ -50,10 +50,15 @@ public interface Painter {
     }
 
     static void draw(UiSession.Frame frame, Painter painter, double progress, String focusIndicatorId) {
+        draw(frame, painter, progress, focusIndicatorId, Theme.VANILLA);
+    }
+
+    static void draw(UiSession.Frame frame, Painter painter, double progress, String focusIndicatorId, Theme theme) {
+        java.util.Objects.requireNonNull(theme);
         for (int zOrder = 0; zOrder < frame.windows().size(); zOrder++) {
             painter.beginWindow(zOrder);
             try {
-                drawWindow(frame.windows().get(zOrder), frame, painter, progress, focusIndicatorId);
+                drawWindow(frame.windows().get(zOrder), frame, painter, progress, focusIndicatorId, theme);
             } finally {
                 painter.endWindow();
             }
@@ -61,46 +66,41 @@ public interface Painter {
     }
 
     private static void drawWindow(UiSession.WindowView window, UiSession.Frame frame, Painter painter, double progress,
-                                   String focusIndicatorId) {
+                                   String focusIndicatorId, Theme theme) {
         if (window.floating()) {
-            Rect bounds = window.bounds();
-            bevel(painter, bounds, 0xffc6c6c6, 0xffffffff, 0xff555555);
-            painter.fill(new Rect(bounds.x() + 2, bounds.y() + 2, bounds.width() - 4, 14), 0xff3e454e);
-            painter.text(window.title(), bounds.x() + 5, bounds.y() + 5, 0xffffffff, true);
-            painter.text("x", bounds.right() - 11, bounds.y() + 5, 0xffffffff, true);
+            theme.window(painter, window);
         }
         for (UiSession.View view : frame.views()) {
             if (!view.visible() || !view.windowId().equals(window.id())) {
                 continue;
             }
             UI.Kind kind = view.node().kind();
-            if (kind == UI.Kind.ROW || kind == UI.Kind.COLUMN || kind == UI.Kind.GRID) {
+            if (kind == UI.Kind.ROW || kind == UI.Kind.COLUMN || kind == UI.Kind.GRID || kind == UI.Kind.CUSTOM_LAYOUT) {
                 continue;
             }
             if (!view.clip().equals(view.bounds()) || kind == UI.Kind.LABEL || kind == UI.Kind.BUTTON
-                    || kind == UI.Kind.ENERGY_BAR || kind == UI.Kind.RESOURCE_LABEL) {
-                painter.withClip(view.clip(), () -> drawView(view, painter, progress, focusIndicatorId));
+                    || kind == UI.Kind.ENERGY_BAR || kind == UI.Kind.RESOURCE_LABEL || kind == UI.Kind.CUSTOM) {
+                painter.withClip(view.clip(), () -> drawView(view, painter, progress, focusIndicatorId, theme));
             } else {
-                drawView(view, painter, progress, focusIndicatorId);
+                drawView(view, painter, progress, focusIndicatorId, theme);
             }
         }
+        if (window.resizable()) theme.resizeHandle(painter, window.bounds());
     }
 
-    private static void drawView(UiSession.View view, Painter painter, double progress, String focusIndicatorId) {
+    private static void drawView(UiSession.View view, Painter painter, double progress, String focusIndicatorId, Theme theme) {
         Rect b = view.bounds();
         switch (view.node().kind()) {
-            case PANEL -> bevel(painter, b, 0xffc6c6c6, 0xffffffff, 0xff555555);
-            case LABEL -> painter.text(view.node().text(), b.x(), b.y() + 1, 0xff303030, false);
+            case PANEL -> theme.panel(painter, b);
+            case LABEL -> theme.label(painter, b, view.node().text());
             case BUTTON -> {
-                painter.button(b);
-                painter.text(view.node().text(), b.x() + 6, b.y() + Math.max(0, (b.height() - 8) / 2),
-                        0xffffffff, true);
+                theme.button(painter, b, view.node().text());
                 if (view.node().id().equals(focusIndicatorId)) {
                     focusOutline(painter, b);
                 }
             }
             case SLOT -> {
-                bevel(painter, b, 0xff8b8b8b, 0xff373737, 0xffffffff);
+                theme.slot(painter, b);
                 painter.slotContents(view.node().slotId(), b);
             }
             case PROGRESS_ARROW -> {
@@ -132,7 +132,8 @@ public interface Painter {
                 Rect content = b.inset(view.node().padding());
                 painter.text(view.node().resource().read().label(), content.x(), content.y() + 1, 0xff303030, false);
             }
-            case ROW, COLUMN, GRID -> { }
+            case CUSTOM -> view.node().customWidget().render(painter, b.inset(view.node().padding()));
+            case ROW, COLUMN, GRID, CUSTOM_LAYOUT -> { }
         }
     }
 

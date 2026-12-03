@@ -6,7 +6,7 @@ pluginManagement {
 }
 
 rootProject.name = 'micaui'
-include 'core', 'headless'
+include 'core', 'headless', 'kotlin-dsl'
 if (!providers.gradleProperty('headlessOnly').isPresent()) {
     include 'neoforge'
 }

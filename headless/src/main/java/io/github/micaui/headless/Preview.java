@@ -8,6 +8,7 @@ import io.github.micaui.core.ResourceAmount;
 import io.github.micaui.core.ResourceMonitorUi;
 import io.github.micaui.core.UiSession;
 import io.github.micaui.core.WasherUi;
+import io.github.micaui.core.Theme;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -17,6 +18,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.StringJoiner;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 
@@ -27,6 +31,42 @@ public final class Preview {
     private static final int SCALE = 2;
 
     private Preview() {}
+
+    /** Reusable CPU preview; font and vanilla sprite rendering are approximate. */
+    public record Result(BufferedImage image, UiSession.Frame frame, String layoutJson) {
+        public void save(Path directory) throws IOException {
+            Files.createDirectories(directory);
+            if (!ImageIO.write(image, "png", directory.resolve("screenshot.png").toFile())) throw new IOException("PNG encoder unavailable");
+            Files.writeString(directory.resolve("layout.json"), layoutJson);
+        }
+    }
+
+    public static Result render(int width, int height, int scale,
+            Function<ToIntFunction<String>, UiSession> factory, Consumer<UiSession> setup, Theme theme) {
+        if (width <= 0 || height <= 0 || scale <= 0) throw new IllegalArgumentException("Invalid preview dimensions");
+        var image = new BufferedImage(Math.multiplyExact(width, scale), Math.multiplyExact(height, scale), BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.scale(scale, scale);
+            graphics.setFont(new Font(Font.DIALOG, Font.PLAIN, 9));
+            graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            Raster raster = new Raster(graphics, null, null, null, false);
+            raster.fill(new Rect(0, 0, width, height), 0xff262a30);
+            UiSession session = factory.apply(raster::textWidth);
+            try {
+                session.resize(width, height);
+                setup.accept(session);
+                UiSession.Frame frame = session.frame();
+                Painter.draw(frame, raster, 0, session.focusIndicatorId(), theme);
+                return new Result(image, frame, layoutJson(frame, false, false, false, false, width, height, scale));
+            } finally {
+                session.dispose();
+            }
+        } finally {
+            graphics.dispose();
+        }
+    }
 
     public static void main(String[] args) throws IOException {
         String sample = args.length == 0 ? "washer" : switch (args[0]) {
@@ -107,6 +147,11 @@ public final class Preview {
 
     private static String layoutJson(UiSession.Frame frame, boolean hasFurnaceArrow, boolean hasBitmapFont,
                                      boolean hasButtonSprite, boolean fallbackFuel) {
+        return layoutJson(frame, hasFurnaceArrow, hasBitmapFont, hasButtonSprite, fallbackFuel, WIDTH, HEIGHT, SCALE);
+    }
+
+    private static String layoutJson(UiSession.Frame frame, boolean hasFurnaceArrow, boolean hasBitmapFont,
+                                     boolean hasButtonSprite, boolean fallbackFuel, int width, int height, int scale) {
         StringJoiner windows = new StringJoiner(",\n    ");
         for (UiSession.WindowView window : frame.windows()) {
             windows.add("{\"id\":" + quote(window.id()) + ",\"bounds\":" + rect(window.bounds())
@@ -131,7 +176,7 @@ public final class Preview {
                   ],
                   "diagnostics":[{"code":"PREVIEW_APPROXIMATION","message":%s}]
                 }
-                """.formatted(WIDTH, HEIGHT, SCALE, windows, views,
+                """.formatted(width, height, scale, windows, views,
                 quote("Item symbols approximate the native renderer."
                         + (hasButtonSprite ? "" : " Button skin uses fallback drawing.")
                         + (hasBitmapFont ? "" : " Text uses the system font fallback.")

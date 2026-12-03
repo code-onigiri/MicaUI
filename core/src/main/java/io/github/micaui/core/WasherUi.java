@@ -39,13 +39,15 @@ public final class WasherUi {
         var popup = UI.panel("popup-body").padding(6).children(UI.button("close-popup", "Done")).build();
         var sideTab = UI.panel("side-tab-body").padding(2).children(UI.button("side-service", "S")).build();
 
-        return new UiSession(List.of(
+        UiSession session = new UiSession(List.of(
                 new UiSession.Window("main", "", main, 0, 0, false),
                 UiSession.Window.sideTab("side-tab", sideTab, 178, 10),
                 new UiSession.Window(SERVICE_WINDOW, "Service", service, 0, 4, true),
                 new UiSession.Window(INFO_WINDOW, "Info", info, 119, 10, true),
                 new UiSession.Window(DIALOG_WINDOW, "Dialog", dialog, 50, 20, true, true),
                 new UiSession.Window(POPUP_WINDOW, "Menu", popup, 100, 45, true, false, true)), textWidth);
+        session.configureWindow(SERVICE_WINDOW, true, true);
+        return session;
     }
 
     public static void action(UiSession session, String widgetId) {

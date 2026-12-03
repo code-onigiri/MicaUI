@@ -4,6 +4,7 @@ import io.github.micaui.core.Painter;
 import io.github.micaui.core.Rect;
 import io.github.micaui.core.UI;
 import io.github.micaui.core.UiSession;
+import io.github.micaui.core.Theme;
 import java.util.Arrays;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -49,14 +50,27 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
         if (session != null) {
             session.cancelDrag();
             saveWindowState(session);
+            session.dispose();
+            session = null;
+            projected = null;
         }
         super.removed();
     }
 
     protected void onAction(UiSession session, String id) {}
 
+    @Override
+    protected void containerTick() {
+        super.containerTick();
+        if (session != null) session.tick();
+    }
+
     protected double fallbackProgress() {
         return 0;
+    }
+
+    protected Theme theme() {
+        return Theme.VANILLA;
     }
 
     @Override
@@ -121,7 +135,7 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
 
     @Override
     protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
-        Painter.draw(projected, new NativePainter(graphics, font), fallbackProgress(), session.focusIndicatorId());
+        Painter.draw(projected, new NativePainter(graphics, font), fallbackProgress(), session.focusIndicatorId(), theme());
     }
 
     @Override
@@ -179,7 +193,7 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
         updatePointer(x, y);
         if (chromeButton == button) {
             chromeButton = -1;
-            session.cancelDrag();
+            session.release(x, y, button);
             return true;
         }
         if (nativeButton == button) {
@@ -195,6 +209,11 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
             cancelNativeGesture();
             return true;
         }
+        if (key == GLFW.GLFW_KEY_ESCAPE && chromeButton != -1) {
+            session.cancelDrag();
+            chromeButton = -1;
+            return true;
+        }
         if (key == GLFW.GLFW_KEY_ESCAPE && session.escape()) {
             projectSlots();
             return true;
@@ -203,6 +222,10 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
             return true;
         }
         if (key == GLFW.GLFW_KEY_TAB && session.moveFocus((modifiers & GLFW.GLFW_MOD_SHIFT) != 0)) {
+            return true;
+        }
+        if (session.key(key, modifiers, id -> onAction(session, id))) {
+            projectSlots();
             return true;
         }
         if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE) {
@@ -245,7 +268,7 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
         }
     }
 
-    private record NativePainter(GuiGraphics graphics, Font font) implements Painter {
+    private record NativePainter(GuiGraphics graphics, Font font) implements MinecraftPainter {
         @Override
         public void beginWindow(int zOrder) {
             // Keep each opaque window in front of the previous window's depth-tested glyphs.

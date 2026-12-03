@@ -17,11 +17,12 @@ final class WasherScreen extends MicaContainerScreen<DemoMenu> {
     @Override
     protected void restoreWindowState(UiSession session) {
         session.restoreWindowPositions(WindowPositionStore.load(positionsPath()));
+        session.restoreWindowSettings(WindowPositionStore.loadSettings(positionsPath()));
     }
 
     @Override
     protected void saveWindowState(UiSession session) {
-        WindowPositionStore.save(positionsPath(), session.windowPositions());
+        WindowPositionStore.save(positionsPath(), session.windowPositions(), session.windowSettings());
     }
 
     WasherScreen(DemoMenu menu, Inventory inventory, Component title) {

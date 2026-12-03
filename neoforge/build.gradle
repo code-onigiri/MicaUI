@@ -3,7 +3,14 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 
-dependencies { api project(':core') }
+dependencies {
+    api project(':core')
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+    testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
+}
+
+test { useJUnitPlatform() }
 
 neoForge {
     version = '21.1.268'

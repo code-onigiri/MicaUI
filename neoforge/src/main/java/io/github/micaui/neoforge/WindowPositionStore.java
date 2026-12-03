@@ -50,10 +50,45 @@ final class WindowPositionStore {
     }
 
     static void save(Path path, Map<String, UiSession.WindowPosition> positions) {
+        save(path, positions, Map.of());
+    }
+
+    static Map<String, UiSession.WindowSettings> loadSettings(Path path) {
+        Map<String, UiSession.WindowPosition> positions = load(path);
+        Properties properties = new Properties();
+        if (!Files.exists(path)) return Map.of();
+        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        } catch (IOException | IllegalArgumentException exception) {
+            LOGGER.warn("Could not read MicaUI window settings from {}", path, exception);
+            return Map.of();
+        }
+        Map<String, UiSession.WindowSettings> result = new HashMap<>();
+        positions.forEach((id, position) -> {
+            try {
+                String pinned = properties.getProperty(id + ".pinned", "false");
+                if (!pinned.equals("true") && !pinned.equals("false")) throw new IllegalArgumentException("Invalid pin state");
+                result.put(id, new UiSession.WindowSettings(position,
+                        Integer.parseInt(properties.getProperty(id + ".width", "")),
+                        Integer.parseInt(properties.getProperty(id + ".height", "")), Boolean.parseBoolean(pinned)));
+            } catch (IllegalArgumentException exception) {
+                // Older position-only files remain usable through load().
+                LOGGER.debug("Ignoring missing or invalid settings for {}", id);
+            }
+        });
+        return Map.copyOf(result);
+    }
+
+    static void save(Path path, Map<String, UiSession.WindowPosition> positions, Map<String, UiSession.WindowSettings> settings) {
         Properties properties = new Properties();
         positions.forEach((id, position) -> {
             properties.setProperty(id + ".x", Integer.toString(position.x()));
             properties.setProperty(id + ".y", Integer.toString(position.y()));
+        });
+        settings.forEach((id, value) -> {
+            properties.setProperty(id + ".width", Integer.toString(value.width()));
+            properties.setProperty(id + ".height", Integer.toString(value.height()));
+            properties.setProperty(id + ".pinned", Boolean.toString(value.pinned()));
         });
         Path temp = null;
         try {

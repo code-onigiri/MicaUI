@@ -32,7 +32,7 @@ final class Layout {
             arrange(new Rect(x, y, width, height), parentId, parentClip, entries);
         }
 
-        private void arrange(Rect bounds, String parentId, Rect parentClip, List<Entry> entries) {
+        void arrange(Rect bounds, String parentId, Rect parentClip, List<Entry> entries) {
             Rect clip = bounds.intersection(parentClip);
             entries.add(new Entry(node, bounds, parentId, clip));
             if (children.isEmpty()) {
@@ -40,7 +40,19 @@ final class Layout {
             }
             Rect content = bounds.inset(node.padding());
             Rect childClip = clip.intersection(content);
-            if (tracks != null) {
+            if (node.kind() == UI.Kind.CUSTOM_LAYOUT) {
+                var sizes = children.stream().map(child -> new CustomWidget.Size(child.width, child.height)).toList();
+                var positions = List.copyOf(node.customLayout().arrange(content, sizes, node.gap()));
+                if (positions.size() != children.size()) throw new IllegalStateException("Custom layout must place every child: " + node.id());
+                for (int i = 0; i < children.size(); i++) {
+                    Measured child = children.get(i);
+                    Rect position = positions.get(i);
+                    if (child.node.kind() == UI.Kind.SLOT && (position.width() != child.width || position.height() != child.height)) {
+                        throw new IllegalStateException("Custom layout cannot resize a slot: " + child.node.id());
+                    }
+                    child.arrange(position, node.id(), childClip, entries);
+                }
+            } else if (tracks != null) {
                 arrangeGrid(content, childClip, entries);
             } else {
                 arrangeFlex(content, childClip, entries);
@@ -195,6 +207,17 @@ final class Layout {
             case RESOURCE_LABEL -> {
                 width = 120;
                 height = 10;
+            }
+            case CUSTOM -> {
+                var size = node.customWidget().measure(textWidth);
+                width = size.width();
+                height = size.height();
+            }
+            case CUSTOM_LAYOUT -> {
+                var sizes = children.stream().map(child -> new CustomWidget.Size(child.width, child.height)).toList();
+                var size = node.customLayout().measure(sizes, node.gap());
+                width = size.width();
+                height = size.height();
             }
             default -> throw new IllegalStateException("Unhandled widget kind: " + node.kind());
         }

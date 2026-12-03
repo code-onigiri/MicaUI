@@ -18,6 +18,25 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PreviewTest {
     @Test
+    void arbitraryCustomWidgetCanBeRenderedAndInspected(@TempDir Path directory) throws IOException {
+        var widget = new io.github.micaui.core.CustomWidget() {
+            public Size measure(java.util.function.ToIntFunction<String> width) { return new Size(12, 10); }
+            public void render(io.github.micaui.core.Painter painter, Rect bounds) { painter.fill(bounds, 0xff20aa40); }
+        };
+        var result = Preview.render(120, 80, 2, textWidth -> {
+            var root = io.github.micaui.core.UI.panel("root").padding(4)
+                    .children(io.github.micaui.core.UI.custom("custom", widget)).build();
+            return new io.github.micaui.core.UiSession(java.util.List.of(
+                    new io.github.micaui.core.UiSession.Window("main", "", root, 0, 0, false)), textWidth);
+        }, session -> {}, io.github.micaui.core.Theme.VANILLA);
+        result.save(directory);
+        var bounds = result.frame().view("custom").bounds();
+        assertEquals(0xff20aa40, result.image().getRGB(bounds.x() * 2, bounds.y() * 2));
+        assertTrue(Files.readString(directory.resolve("layout.json")).contains("\"id\":\"custom\""));
+        assertEquals(240, ImageIO.read(directory.resolve("screenshot.png").toFile()).getWidth());
+    }
+
+    @Test
     void resourceFixtureDrawsBothBoundAmounts(@TempDir Path directory) throws IOException {
         Preview.main(new String[] {"--resources", directory.toString()});
         var image = ImageIO.read(directory.resolve("screenshot.png").toFile());
