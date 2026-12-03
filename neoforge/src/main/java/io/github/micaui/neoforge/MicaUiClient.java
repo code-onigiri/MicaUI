@@ -14,5 +14,6 @@ public final class MicaUiClient {
         event.register(MicaUiMod.DEMO.get(), WasherScreen::new);
         event.register(MicaUiMod.FURNACE.get(), MicaFurnaceScreen::new);
         event.register(MicaUiMod.RESOURCES.get(), ResourceDemoScreen::new);
+        event.register(MicaUiMod.RELAYOUT.get(), RelayoutDemoScreen::new);
     }
 }

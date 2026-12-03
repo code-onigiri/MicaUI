@@ -5,6 +5,7 @@ import java.util.function.ToIntFunction;
 
 /** A game-independent widget. Instances should be owned by a single UI session. */
 public interface CustomWidget {
+    enum PreviewSupport { FULL, APPROXIMATE, NATIVE_ONLY, UNSPECIFIED }
     record Size(int width, int height) {
         public Size {
             if (width < 0 || height < 0) throw new IllegalArgumentException("Negative widget size");
@@ -15,6 +16,9 @@ public interface CustomWidget {
     default void unmount() {}
     default void tick() {}
     default void dispose() {}
+
+    /** Declare how render() behaves in the headless backend. */
+    default PreviewSupport previewSupport() { return PreviewSupport.UNSPECIFIED; }
 
     Size measure(ToIntFunction<String> textWidth);
 

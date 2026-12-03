@@ -96,10 +96,16 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
     }
 
     private void projectSlots() {
+        if (nativeButton == -1 && chromeButton == -1) session.applyPendingLayout();
         UiSession.Frame frame = session.frame();
         if (frame == projected) {
             return;
         }
+        Rect main = frame.windows().getFirst().bounds();
+        imageWidth = main.width();
+        imageHeight = main.height();
+        leftPos = main.x();
+        topPos = main.y();
         Arrays.fill(visibleSlots, false);
         for (Slot slot : menu.slots) {
             // Vanilla hit-testing reads these fields directly. This is the client copy of the menu.
@@ -173,7 +179,14 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
             return true;
         }
         nativeButton = button;
-        return super.mouseClicked(x, y, button);
+        session.beginExternalGesture();
+        try {
+            return super.mouseClicked(x, y, button);
+        } catch (RuntimeException | Error failure) {
+            nativeButton = -1;
+            session.endExternalGesture();
+            throw failure;
+        }
     }
 
     @Override
@@ -194,11 +207,17 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
         if (chromeButton == button) {
             chromeButton = -1;
             session.release(x, y, button);
+            projectSlots();
             return true;
         }
         if (nativeButton == button) {
-            nativeButton = -1;
-            return super.mouseReleased(x, y, button);
+            try {
+                return super.mouseReleased(x, y, button);
+            } finally {
+                nativeButton = -1;
+                session.endExternalGesture();
+                projectSlots();
+            }
         }
         return false;
     }
@@ -265,6 +284,7 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
             isQuickCrafting = false;
             quickCraftSlots.clear();
             clearDraggingState();
+            if (session != null) session.endExternalGesture();
         }
     }
 

@@ -27,6 +27,8 @@ public final class MicaUiMod {
             MENUS.register("furnace_demo", () -> new MenuType<>(MicaFurnaceMenu::new, FeatureFlags.DEFAULT_FLAGS));
     static final DeferredHolder<MenuType<?>, MenuType<ResourceDemoMenu>> RESOURCES =
             MENUS.register("resource_demo", () -> new MenuType<>(ResourceDemoMenu::new, FeatureFlags.DEFAULT_FLAGS));
+    static final DeferredHolder<MenuType<?>, MenuType<RelayoutDemoMenu>> RELAYOUT =
+            MENUS.register("relayout_demo", () -> new MenuType<>(RelayoutDemoMenu::new, FeatureFlags.DEFAULT_FLAGS));
     private static final SimpleCommandExceptionType FURNACE_REQUIRED =
             new SimpleCommandExceptionType(Component.literal("Look at a reachable furnace."));
 
@@ -46,6 +48,11 @@ public final class MicaUiMod {
             var player = context.getSource().getPlayerOrException();
             return player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> new ResourceDemoMenu(id, inventory),
                     Component.literal("Resource monitor"))).isPresent() ? 1 : 0;
+        }));
+        event.getDispatcher().register(Commands.literal("micaui_relayout").executes(context -> {
+            var player = context.getSource().getPlayerOrException();
+            return player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> new RelayoutDemoMenu(id, inventory),
+                    Component.literal("Dynamic layout"))).isPresent() ? 1 : 0;
         }));
         event.getDispatcher().register(Commands.literal("micaui_furnace").executes(context -> {
             var player = context.getSource().getPlayerOrException();

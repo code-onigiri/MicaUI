@@ -11,6 +11,7 @@ JDK 21 が必要です。Windows では `gradlew.bat` を使います。初回�
 ./gradlew -PheadlessOnly :core:test :headless:test :headless:preview
 ./gradlew -PheadlessOnly :headless:previewFurnace
 ./gradlew -PheadlessOnly :headless:previewResources
+./gradlew -PheadlessOnly :headless:previewRelayout
 ./gradlew :neoforge:runClient
 ```
 
@@ -19,6 +20,7 @@ JDK 21 が必要です。Windows では `gradlew.bat` を使います。初回�
 - Minecraft ではワールドに入り、チャットで `/micaui_demo` を実行します。手持ちのアイテムを入力・サービススロットに移せます。`Service`、`Info` と右側の `S` タブでウィンドウを開き、タイトルバーで移動し、`x` または Esc で閉じます。Service は右下をドラッグしてサイズを変更でき、タイトルバーの `p` で位置を固定できます。`Dialog` と `Menu` は Modal と Popup を試せます。
 - 通常のかまどを見ながら `/micaui_furnace` を実行すると、実際の精錬と連動する MicaUI の画面が開きます。
 - `/micaui_resources` は、サーバー上のサンプルタンクと蓄電量を表示します。
+- `/micaui_relayout` は独自 Widget のサイズ変更に合わせて実スロットが移動するデモです。`Resize meter` を押して確認できます。同じ定義は `:headless:previewRelayout` でプレビューできます。
 - Tab / Shift+Tab でボタン間のフォーカスを移動し、Enter または Space で操作します。
 - デモの機械インベントリは画面ごとの一時領域です。閉じると内容物をプレイヤーに返します。加工の進捗と Headless のアイテムは固定の表示用データです。
 

@@ -6,15 +6,20 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 
 /** A server-owned scratch inventory used to exercise the GUI. */
-public final class DemoMenu extends AbstractContainerMenu {
+public class DemoMenu extends AbstractContainerMenu {
     private final Player owner;
     private final SimpleContainer machine = new SimpleContainer(3);
 
     public DemoMenu(int containerId, Inventory inventory) {
-        super(MicaUiMod.DEMO.get(), containerId);
+        this(MicaUiMod.DEMO.get(), containerId, inventory);
+    }
+
+    protected DemoMenu(MenuType<?> type, int containerId, Inventory inventory) {
+        super(type, containerId);
         owner = inventory.player;
         addSlot(new DynamicSlot(machine, WasherUi.INPUT, true));
         addSlot(new DynamicSlot(machine, WasherUi.OUTPUT, false));

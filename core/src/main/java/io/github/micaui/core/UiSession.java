@@ -110,7 +110,7 @@ public final class UiSession {
 
     private static final class WindowState {
         final Window definition;
-        final Layout.Measured content;
+        Layout.Measured content;
         final int titleWidth;
         int width;
         int height;
@@ -140,6 +140,7 @@ public final class UiSession {
     }
 
     private final List<WindowState> windows = new ArrayList<>();
+    private final ToIntFunction<String> textWidth;
     private Rect viewport = new Rect(0, 0, 0, 0);
     private Frame frame;
     private WindowState capture;
@@ -151,8 +152,13 @@ public final class UiSession {
     private String focusedId;
     private boolean keyboardFocus;
     private boolean disposed;
+    private boolean layoutPending;
+    private long layoutRevision;
+    private boolean externalGesture;
+    private boolean dispatchingPointer;
 
     public UiSession(List<Window> definitions, ToIntFunction<String> textWidth) {
+        this.textWidth = Objects.requireNonNull(textWidth);
         Set<String> ids = new HashSet<>();
         Set<Integer> slots = new HashSet<>();
         boolean hasMain = false;
@@ -238,6 +244,45 @@ public final class UiSession {
             viewport = resized;
             frame = null;
         }
+    }
+
+    /** Schedules remeasurement on the UI thread without changing the current frame. */
+    public void requestLayout() {
+        if (disposed) throw new IllegalStateException("Session is disposed");
+        layoutPending = true;
+        layoutRevision++;
+    }
+
+    /** The host brackets native slot gestures so their coordinates remain stable. */
+    public void beginExternalGesture() {
+        if (disposed || externalGesture || capture != null || customCapture != null || dispatchingPointer)
+            throw new IllegalStateException("Cannot start external gesture");
+        externalGesture = true;
+    }
+
+    public void endExternalGesture() { externalGesture = false; }
+
+    /** Applies a pending request at a safe point; returns false while an input gesture is active. */
+    public boolean applyPendingLayout() {
+        if (disposed) throw new IllegalStateException("Session is disposed");
+        if (!layoutPending || externalGesture || capture != null || customCapture != null || dispatchingPointer) return false;
+        long revision = layoutRevision;
+        // Compute everything before modifying the live layout, so a failing extension cannot partially update it.
+        var measured = new ArrayList<Layout.Measured>(windows.size());
+        for (WindowState window : windows) measured.add(Layout.measure(window.definition.root(), textWidth));
+        for (int i = 0; i < windows.size(); i++) {
+            WindowState window = windows.get(i);
+            window.content = measured.get(i);
+            if (!window.customSize) {
+                int chromeWidth = window.definition.floating() && !window.definition.sideTab()
+                        ? window.titleWidth + (window.pinnable ? 43 : 26) : 0;
+                window.width = Math.max(window.content.width(), Math.max(chromeWidth, window.resizable || window.pinnable ? 60 : 0));
+                window.height = window.content.height() + (window.definition.floating() && !window.definition.sideTab() ? HEADER : 0);
+            }
+        }
+        layoutPending = layoutRevision != revision;
+        frame = null;
+        return true;
     }
 
     /** Position relative to the centered main window, in logical GUI pixels. */
@@ -477,6 +522,16 @@ public final class UiSession {
      * host handle a slot gesture. Call before the host starts such a gesture.
      */
     public boolean press(double x, double y, int button, Consumer<String> action) {
+        if (dispatchingPointer) throw new IllegalStateException("Recursive pointer dispatch");
+        dispatchingPointer = true;
+        try {
+            return dispatchPress(x, y, button, action);
+        } finally {
+            dispatchingPointer = false;
+        }
+    }
+
+    private boolean dispatchPress(double x, double y, int button, Consumer<String> action) {
         if (button == 0) {
             focusedId = null;
             keyboardFocus = false;
@@ -594,7 +649,14 @@ public final class UiSession {
             View previous = customCapture;
             customCapture = null;
             if (current == null || !current.visible()) previous.node().customWidget().cancel();
-            else current.node().customWidget().release(current.bounds().inset(current.node().padding()), x, y, button);
+            else {
+                dispatchingPointer = true;
+                try {
+                    current.node().customWidget().release(current.bounds().inset(current.node().padding()), x, y, button);
+                } finally {
+                    dispatchingPointer = false;
+                }
+            }
             return true;
         }
         return cancelDrag();

@@ -33,7 +33,65 @@ class PreviewTest {
         var bounds = result.frame().view("custom").bounds();
         assertEquals(0xff20aa40, result.image().getRGB(bounds.x() * 2, bounds.y() * 2));
         assertTrue(Files.readString(directory.resolve("layout.json")).contains("\"id\":\"custom\""));
+        assertTrue(result.layoutJson().contains("PREVIEW_SUPPORT_UNDECLARED"));
         assertEquals(240, ImageIO.read(directory.resolve("screenshot.png").toFile()).getWidth());
+    }
+
+    @Test
+    void nativeOnlyWidgetShowsPlaceholderAndDiagnosticWithoutInvokingNativeCode() {
+        var widget = new io.github.micaui.core.CustomWidget() {
+            public Size measure(java.util.function.ToIntFunction<String> width) { return new Size(40, 18); }
+            public PreviewSupport previewSupport() { return PreviewSupport.NATIVE_ONLY; }
+            public void render(io.github.micaui.core.Painter painter, Rect bounds) { fail("Native renderer called"); }
+        };
+        var result = Preview.render(120, 80, 1, textWidth -> {
+            var root = io.github.micaui.core.UI.panel("root").padding(4)
+                    .children(io.github.micaui.core.UI.custom("native", widget)).build();
+            return new io.github.micaui.core.UiSession(java.util.List.of(
+                    new io.github.micaui.core.UiSession.Window("main", "", root, 0, 0, false)), textWidth);
+        }, session -> {}, io.github.micaui.core.Theme.VANILLA);
+        Rect bounds = result.frame().view("native").bounds();
+        assertEquals(0xff9b3b55, result.image().getRGB(bounds.x(), bounds.y()));
+        assertTrue(result.layoutJson().contains("\"widget\":\"native\""));
+        assertTrue(result.layoutJson().contains("UNSUPPORTED_RENDER_COMMAND"));
+        assertTrue(result.layoutJson().contains("\"previewSupport\":\"NATIVE_ONLY\""));
+    }
+
+    @Test
+    void fullAndApproximateWidgetDeclarationsAreReportedSeparately() {
+        class Widget implements io.github.micaui.core.CustomWidget {
+            private final PreviewSupport support;
+            Widget(PreviewSupport support) { this.support = support; }
+            public Size measure(java.util.function.ToIntFunction<String> width) { return new Size(12, 10); }
+            public PreviewSupport previewSupport() { return support; }
+            public void render(io.github.micaui.core.Painter p, Rect b) { p.fill(b, 0xff209040); }
+        }
+        var result = Preview.render(120, 80, 1, textWidth -> {
+            var root = io.github.micaui.core.UI.row("root").children(
+                    io.github.micaui.core.UI.custom("full", new Widget(io.github.micaui.core.CustomWidget.PreviewSupport.FULL)),
+                    io.github.micaui.core.UI.custom("approx", new Widget(io.github.micaui.core.CustomWidget.PreviewSupport.APPROXIMATE))).build();
+            return new io.github.micaui.core.UiSession(java.util.List.of(
+                    new io.github.micaui.core.UiSession.Window("main", "", root, 0, 0, false)), textWidth);
+        }, session -> {}, io.github.micaui.core.Theme.VANILLA);
+        assertTrue(result.layoutJson().contains("\"previewSupport\":\"FULL\""));
+        assertTrue(result.layoutJson().contains("\"widget\":\"approx\""));
+        assertFalse(result.layoutJson().contains("\"widget\":\"full\""));
+    }
+
+    @Test
+    void sharedRelayoutExampleMovesTheSlotAfterButtonRelease() {
+        var result = Preview.render(200, 160, 1, io.github.micaui.core.RelayoutDemoUi::open, ui -> {
+            Rect before = ui.frame().view("input").bounds();
+            Rect button = ui.frame().view("resize-meter").bounds();
+            assertTrue(ui.press(button.x() + 1, button.y() + 1, 0,
+                    id -> io.github.micaui.core.RelayoutDemoUi.action(ui, id)));
+            assertEquals(before, ui.frame().view("input").bounds());
+            ui.release(button.x() + 1, button.y() + 1, 0);
+            assertTrue(ui.applyPendingLayout());
+            assertEquals(before.x() + 40, ui.frame().view("input").bounds().x());
+        }, io.github.micaui.core.Theme.VANILLA);
+        assertEquals("FULL", result.frame().view("meter").node().customWidget().previewSupport().name());
+        assertFalse(result.layoutJson().contains("PREVIEW_SUPPORT_UNDECLARED"));
     }
 
     @Test

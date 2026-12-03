@@ -2,6 +2,8 @@ package io.github.micaui.core;
 
 /** Drawing contract shared by the preview and native backends. */
 public interface Painter {
+    /** Headless backends override this so native-only widgets can display a placeholder. */
+    default boolean isHeadless() { return false; }
     default void beginWindow(int zOrder) {}
 
     default void endWindow() {}
@@ -132,7 +134,15 @@ public interface Painter {
                 Rect content = b.inset(view.node().padding());
                 painter.text(view.node().resource().read().label(), content.x(), content.y() + 1, 0xff303030, false);
             }
-            case CUSTOM -> view.node().customWidget().render(painter, b.inset(view.node().padding()));
+            case CUSTOM -> {
+                Rect content = b.inset(view.node().padding());
+                if (painter.isHeadless() && view.node().customWidget().previewSupport() == CustomWidget.PreviewSupport.NATIVE_ONLY) {
+                    painter.fill(content, 0xff9b3b55);
+                    painter.text("Native", content.x() + 1, content.y() + 1, 0xffffffff, false);
+                } else {
+                    view.node().customWidget().render(painter, content);
+                }
+            }
             case ROW, COLUMN, GRID, CUSTOM_LAYOUT -> { }
         }
     }

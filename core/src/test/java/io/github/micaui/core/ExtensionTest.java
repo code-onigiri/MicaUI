@@ -7,6 +7,82 @@ import org.junit.jupiter.api.Test;
 
 class ExtensionTest {
     @Test
+    void layoutRequestsWaitUntilGesturesEndAndMoveSlotWithRendering() {
+        var width = new AtomicInteger(10);
+        var custom = new CustomWidget() {
+            public Size measure(java.util.function.ToIntFunction<String> measure) { return new Size(width.get(), 18); }
+            public void render(Painter p, Rect b) {}
+            public boolean press(Rect b, double x, double y, int button, java.util.function.Consumer<String> action) { return true; }
+        };
+        var root = UI.row("root").children(UI.custom("custom", custom), UI.slot("slot", 0)).build();
+        var ui = new UiSession(List.of(new UiSession.Window("main", "", root, 0, 0, false)), String::length);
+        ui.resize(200, 100);
+        var original = ui.frame();
+        width.set(30);
+        ui.requestLayout();
+        ui.beginExternalGesture();
+        assertFalse(ui.applyPendingLayout());
+        assertSame(original, ui.frame());
+        ui.endExternalGesture();
+        assertTrue(ui.applyPendingLayout());
+        var updated = ui.frame();
+        assertEquals(30, updated.view("custom").bounds().width());
+        Rect slot = updated.view("slot").bounds();
+        assertEquals(updated.view("custom").bounds().right(), slot.x());
+        assertEquals(0, updated.slotAt(slot.x() + 1, slot.y() + 1).node().slotId());
+        assertFalse(ui.applyPendingLayout());
+
+        Rect b = updated.view("custom").bounds();
+        assertTrue(ui.press(b.x() + 1, b.y() + 1, 0, ignored -> {}));
+        width.set(40);
+        ui.requestLayout();
+        assertFalse(ui.applyPendingLayout());
+        ui.release(0, 0, 0);
+        assertTrue(ui.applyPendingLayout());
+        assertEquals(40, ui.frame().view("custom").bounds().width());
+    }
+
+    @Test
+    void actionCannotRemeasureDuringPointerDispatch() {
+        var root = UI.panel("root").children(UI.button("button", "Change")).build();
+        var ui = new UiSession(List.of(new UiSession.Window("main", "", root, 0, 0, false)), String::length);
+        ui.resize(100, 100);
+        Rect button = ui.frame().view("button").bounds();
+        assertTrue(ui.press(button.x() + 1, button.y() + 1, 0, id -> {
+            ui.requestLayout();
+            assertFalse(ui.applyPendingLayout());
+        }));
+        assertTrue(ui.applyPendingLayout());
+    }
+
+    @Test
+    void failedRemeasureDoesNotPublishPartialWindowChanges() {
+        var size = new AtomicInteger(10);
+        var fail = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var calls = new AtomicInteger();
+        var widget = new CustomWidget() {
+            public Size measure(java.util.function.ToIntFunction<String> width) {
+                if (fail.get() && calls.incrementAndGet() == 2) throw new IllegalStateException("measurement failed");
+                return new Size(size.get(), 10);
+            }
+            public void render(Painter painter, Rect bounds) {}
+        };
+        var first = UI.panel("first-body").children(UI.custom("first-widget", widget)).build();
+        var second = UI.panel("second-body").children(UI.custom("second-widget", widget)).build();
+        var ui = new UiSession(List.of(new UiSession.Window("main", "", first, 0, 0, false),
+                new UiSession.Window("other", "Other", second, 0, 0, true)), String::length);
+        ui.resize(200, 100);
+        var before = ui.frame();
+        size.set(30);
+        fail.set(true);
+        ui.requestLayout();
+        assertThrows(IllegalStateException.class, ui::applyPendingLayout);
+        assertSame(before, ui.frame());
+        fail.set(false);
+        assertTrue(ui.applyPendingLayout());
+        assertEquals(30, ui.frame().view("first-widget").bounds().width());
+    }
+    @Test
     void customLayoutWidgetAndInputShareGeometry() {
         AtomicInteger renders = new AtomicInteger();
         CustomWidget widget = new CustomWidget() {

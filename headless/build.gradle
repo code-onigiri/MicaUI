@@ -4,7 +4,7 @@ dependencies { implementation project(':core') }
 
 application { mainClass = 'io.github.micaui.headless.Preview' }
 
-['preview': 'washer', 'previewFurnace': 'furnace', 'previewResources': 'resources'].each { taskName, sample ->
+['preview': 'washer', 'previewFurnace': 'furnace', 'previewResources': 'resources', 'previewRelayout': 'relayout'].each { taskName, sample ->
     tasks.register(taskName, JavaExec) {
         dependsOn classes
         classpath = sourceSets.main.runtimeClasspath

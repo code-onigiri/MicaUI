@@ -9,6 +9,8 @@ import io.github.micaui.core.ResourceMonitorUi;
 import io.github.micaui.core.UiSession;
 import io.github.micaui.core.WasherUi;
 import io.github.micaui.core.Theme;
+import io.github.micaui.core.UI;
+import io.github.micaui.core.RelayoutDemoUi;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -57,6 +59,7 @@ public final class Preview {
             try {
                 session.resize(width, height);
                 setup.accept(session);
+                session.applyPendingLayout();
                 UiSession.Frame frame = session.frame();
                 Painter.draw(frame, raster, 0, session.focusIndicatorId(), theme);
                 return new Result(image, frame, layoutJson(frame, false, false, false, false, width, height, scale));
@@ -72,13 +75,14 @@ public final class Preview {
         String sample = args.length == 0 ? "washer" : switch (args[0]) {
             case "--furnace" -> "furnace";
             case "--resources" -> "resources";
+            case "--relayout" -> "relayout";
             default -> "washer";
         };
         boolean furnace = sample.equals("furnace");
         int first = sample.equals("washer") ? 0 : 1;
         if (args.length > first + 2) {
             throw new IllegalArgumentException(
-                    "Usage: Preview [--furnace|--resources] [output-directory] [minecraft-client-jar]");
+                    "Usage: Preview [--furnace|--resources|--relayout] [output-directory] [minecraft-client-jar]");
         }
         Path directory = args.length > first ? Path.of(args[first])
                 : Path.of("build/micaui", sample);
@@ -108,6 +112,7 @@ public final class Preview {
                 case "resources" -> ResourceMonitorUi.open(raster::textWidth,
                         Binding.constant(new ResourceAmount(6_000, 8_000, "mB", ResourceMonitorUi.WATER_COLOR)),
                         Binding.constant(new ResourceAmount(80_000, 100_000, "FE", ResourceMonitorUi.ENERGY_COLOR)));
+                case "relayout" -> RelayoutDemoUi.open(raster::textWidth);
                 default -> WasherUi.open(raster::textWidth);
             };
             session.resize(WIDTH, HEIGHT);
@@ -158,12 +163,30 @@ public final class Preview {
                     + ",\"floating\":" + window.floating() + "}");
         }
         StringJoiner views = new StringJoiner(",\n    ");
+        StringJoiner diagnostics = new StringJoiner(",\n    ");
+        diagnostics.add("{\"code\":\"PREVIEW_APPROXIMATION\",\"message\":"
+                + quote("Item symbols approximate the native renderer."
+                        + (hasButtonSprite ? "" : " Button skin uses fallback drawing.")
+                        + (hasBitmapFont ? "" : " Text uses the system font fallback.")
+                        + (hasFurnaceArrow ? "" : " Furnace arrow uses fallback drawing.")
+                        + (fallbackFuel ? " Fuel indicator uses fallback drawing." : "")) + "}");
         for (UiSession.View view : frame.views()) {
+            String support = view.node().kind() == UI.Kind.CUSTOM ? view.node().customWidget().previewSupport().name() : null;
             views.add("{\"id\":" + quote(view.node().id()) + ",\"kind\":" + quote(view.node().kind().name())
                     + ",\"window\":" + quote(view.windowId()) + ",\"parent\":" + quote(view.parentId())
                     + ",\"bounds\":" + rect(view.bounds()) + ",\"visible\":" + view.visible()
                     + ",\"clip\":" + rect(view.clip())
-                    + ",\"slotId\":" + (view.node().slotId() < 0 ? "null" : view.node().slotId()) + "}");
+                    + ",\"slotId\":" + (view.node().slotId() < 0 ? "null" : view.node().slotId())
+                    + ",\"previewSupport\":" + quote(support) + "}");
+            if (view.visible() && support != null && !support.equals("FULL")) {
+                String code = switch (support) {
+                    case "NATIVE_ONLY" -> "UNSUPPORTED_RENDER_COMMAND";
+                    case "APPROXIMATE" -> "PREVIEW_APPROXIMATION";
+                    default -> "PREVIEW_SUPPORT_UNDECLARED";
+                };
+                diagnostics.add("{\"code\":" + quote(code) + ",\"widget\":" + quote(view.node().id())
+                        + ",\"message\":" + quote("Custom widget preview support: " + support) + "}");
+            }
         }
         return """
                 {
@@ -174,14 +197,11 @@ public final class Preview {
                   "widgets":[
                     %s
                   ],
-                  "diagnostics":[{"code":"PREVIEW_APPROXIMATION","message":%s}]
+                  "diagnostics":[
+                    %s
+                  ]
                 }
-                """.formatted(width, height, scale, windows, views,
-                quote("Item symbols approximate the native renderer."
-                        + (hasButtonSprite ? "" : " Button skin uses fallback drawing.")
-                        + (hasBitmapFont ? "" : " Text uses the system font fallback.")
-                        + (hasFurnaceArrow ? "" : " Furnace arrow uses fallback drawing.")
-                        + (fallbackFuel ? " Fuel indicator uses fallback drawing." : "")));
+                """.formatted(width, height, scale, windows, views, diagnostics);
     }
 
     private static String rect(Rect b) {
@@ -238,6 +258,8 @@ public final class Preview {
 
     private record Raster(Graphics2D graphics, FurnaceArrow furnaceArrow, BitmapFont bitmapFont,
                           ButtonSprite buttonSprite, boolean furnace) implements Painter {
+        @Override
+        public boolean isHeadless() { return true; }
         @Override
         public void withClip(Rect bounds, Runnable draw) {
             var previous = graphics.getClip();
