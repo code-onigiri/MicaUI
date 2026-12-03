@@ -13,3 +13,5 @@ Ore Washer は Minecraft クライアントの起動中、画面を閉じたと�
 
 位置保存は実ゲームでも確認した。Service を右側へ移動し、Screen を閉じて再度開いて Service を表示したところ、ウィンドウ枠とスロット座標が一致した。画像全体ではゲーム内の明るさによる文字色の微差があった。
 撮影画像は neoforge/build/micaui/phase3-restored.png。
+
+Ore Washer のウィンドウ位置をクライアントの config/micaui/washer-windows.properties に保存する。書き込みは一時ファイルから置換し、不正な値は該当項目を無視する。全体ビルド、保存・読み戻しと不正項目の単体確認を実施した。Minecraft 再起動をまたぐ実ゲーム確認は未実施。

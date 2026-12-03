@@ -3,21 +3,25 @@ package io.github.micaui.neoforge;
 import io.github.micaui.core.UiSession;
 import io.github.micaui.core.WasherUi;
 import net.minecraft.client.gui.Font;
-import java.util.Map;
+import net.minecraft.client.Minecraft;
+import java.nio.file.Path;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 
 final class WasherScreen extends MicaContainerScreen<DemoMenu> {
-    private static Map<String, UiSession.WindowPosition> savedPositions = Map.of();
+    private static Path positionsPath() {
+        return Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve("micaui")
+                .resolve("washer-windows.properties");
+    }
 
     @Override
     protected void restoreWindowState(UiSession session) {
-        session.restoreWindowPositions(savedPositions);
+        session.restoreWindowPositions(WindowPositionStore.load(positionsPath()));
     }
 
     @Override
     protected void saveWindowState(UiSession session) {
-        savedPositions = session.windowPositions();
+        WindowPositionStore.save(positionsPath(), session.windowPositions());
     }
 
     WasherScreen(DemoMenu menu, Inventory inventory, Component title) {
