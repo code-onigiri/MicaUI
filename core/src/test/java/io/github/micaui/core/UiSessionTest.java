@@ -73,7 +73,7 @@ class UiSessionTest {
     void frontmostWindowReceivesInputAndEscapeClosesInStackOrder() {
         session.toggle(WasherUi.SERVICE_WINDOW);
         session.toggle(WasherUi.INFO_WINDOW);
-        Rect service = session.frame().windows().get(1).bounds();
+        Rect service = session.frame().windows().stream().filter(w -> w.id().equals(WasherUi.SERVICE_WINDOW)).findFirst().orElseThrow().bounds();
         assertTrue(session.press(service.x() + 3, service.y() + 3, 0, id -> fail(id)));
         assertEquals(WasherUi.SERVICE_WINDOW, session.frame().windows().getLast().id());
         assertTrue(session.escape());
@@ -106,11 +106,17 @@ class UiSessionTest {
         assertTrue(session.moveFocus(false));
         assertEquals("show-info", session.focusIndicatorId());
         assertTrue(session.moveFocus(false));
+        assertEquals("show-dialog", session.focusIndicatorId());
+        assertTrue(session.moveFocus(false));
+        assertEquals("show-popup", session.focusIndicatorId());
+        assertTrue(session.moveFocus(false));
+        assertEquals("side-service", session.focusIndicatorId());
+        assertTrue(session.moveFocus(false));
         assertEquals("show-service", session.focusIndicatorId());
         assertTrue(session.moveFocus(true));
-        assertEquals("show-info", session.focusIndicatorId());
+        assertEquals("side-service", session.focusIndicatorId());
         assertTrue(session.activateFocused(id -> WasherUi.action(session, id)));
-        assertEquals(WasherUi.INFO_WINDOW, session.frame().windows().getLast().id());
+        assertEquals(WasherUi.SERVICE_WINDOW, session.frame().windows().getLast().id());
     }
 
     @Test
@@ -167,5 +173,69 @@ class UiSessionTest {
         Rect clamped = reopened.frame().windows().getLast().bounds();
         assertEquals(427, clamped.right());
         assertEquals(0, clamped.y());
+    }
+
+    @Test
+    void popupDismissesOnOutsideClickWithoutActivatingBackground() {
+        var root = UI.panel("root").children(UI.button("background", "Background")).build();
+        var popup = UI.panel("popup-body").children(UI.button("item", "Item")).build();
+        var ui = new UiSession(List.of(
+                new UiSession.Window("main", "", root, 0, 0, false),
+                new UiSession.Window("popup", "Menu", popup, 50, 0, true, false, true)), String::length);
+        ui.resize(300, 200);
+        Rect button = ui.frame().view("background").bounds();
+        ui.toggle("popup");
+        assertTrue(ui.press(button.x() + 1, button.y() + 1, 0, id -> fail(id)));
+        assertNull(ui.frame().view("item"));
+        assertTrue(ui.press(button.x() + 1, button.y() + 1, 0, id -> assertEquals("background", id)));
+        ui.toggle("popup");
+        assertTrue(ui.escape());
+        assertNull(ui.frame().view("item"));
+    }
+
+    @Test
+    void popupAboveModalClosesBeforeModalAndNeverLeaksInput() {
+        var ui = WasherUi.open(s -> s.length() * 6);
+        ui.resize(427, 240);
+        ui.toggle(WasherUi.DIALOG_WINDOW);
+        ui.toggle(WasherUi.POPUP_WINDOW);
+        assertEquals(WasherUi.POPUP_WINDOW, ui.frame().windows().getLast().id());
+        assertTrue(ui.moveFocus(false));
+        assertEquals("close-popup", ui.focusedId());
+        assertTrue(ui.press(0, 0, 0, id -> fail(id)));
+        assertNull(ui.frame().view("close-popup"));
+        assertNotNull(ui.frame().view("dialog-label"));
+        assertTrue(ui.press(0, 0, 0, id -> fail(id)));
+        ui.toggle(WasherUi.POPUP_WINDOW);
+        assertTrue(ui.escape());
+        assertNotNull(ui.frame().view("dialog-label"));
+        assertTrue(ui.escape());
+        assertNull(ui.frame().view("dialog-label"));
+    }
+
+    @Test
+    void openingModalDismissesExistingPopup() {
+        var ui = WasherUi.open(s -> s.length() * 6);
+        ui.resize(427, 240);
+        ui.toggle(WasherUi.POPUP_WINDOW);
+        ui.toggle(WasherUi.DIALOG_WINDOW);
+        assertNull(ui.frame().view("close-popup"));
+        assertEquals(WasherUi.DIALOG_WINDOW, ui.frame().windows().getLast().id());
+    }
+
+    @Test
+    void sideTabTracksMainWindowAndOpensFloatingWindow() {
+        var ui = WasherUi.open(s -> s.length() * 6);
+        ui.resize(427, 240);
+        Rect main = ui.frame().windows().getFirst().bounds();
+        Rect tab = ui.frame().view("side-service").bounds();
+        ui.resize(527, 300);
+        assertEquals(tab.x() + 50, ui.frame().view("side-service").bounds().x());
+        assertEquals(main.x() + 50, ui.frame().windows().getFirst().bounds().x());
+        Rect movedTab = ui.frame().view("side-service").bounds();
+        assertTrue(ui.press(movedTab.x() + 1, movedTab.y() + 1, 0, id -> WasherUi.action(ui, id)));
+        assertNotNull(ui.frame().view("service-slot"));
+        assertTrue(ui.escape());
+        assertNotNull(ui.frame().view("side-service"));
     }
 }

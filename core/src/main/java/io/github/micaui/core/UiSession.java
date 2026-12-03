@@ -14,17 +14,30 @@ import java.util.function.ToIntFunction;
 public final class UiSession {
     private static final int HEADER = 17;
 
-    public record Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal) {
+    public record Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal, boolean popup, boolean sideTab) {
         public Window(String id, String title, UI.Node root, int x, int y, boolean floating) {
-            this(id, title, root, x, y, floating, false);
+            this(id, title, root, x, y, floating, false, false, false);
+        }
+
+        public Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal) {
+            this(id, title, root, x, y, floating, modal, false, false);
+        }
+
+        public Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal, boolean popup) {
+            this(id, title, root, x, y, floating, modal, popup, false);
+        }
+
+        /** A permanently visible, headerless panel positioned relative to the main window. */
+        public static Window sideTab(String id, UI.Node root, int x, int y) {
+            return new Window(id, "", root, x, y, true, false, false, true);
         }
 
         public Window {
             Objects.requireNonNull(id);
             Objects.requireNonNull(title);
             Objects.requireNonNull(root);
-            if (modal && !floating) {
-                throw new IllegalArgumentException("Modal windows must be floating");
+            if ((modal || popup || sideTab) && !floating || (modal && popup) || sideTab && (modal || popup)) {
+                throw new IllegalArgumentException("Modal and popup windows must be floating and mutually exclusive");
             }
         }
     }
@@ -34,9 +47,12 @@ public final class UiSession {
             this(windowId, node, bounds, parentId, visible, bounds);
         }
     }
-    public record WindowView(String id, String title, Rect bounds, boolean floating, boolean modal) {
+    public record WindowView(String id, String title, Rect bounds, boolean floating, boolean modal, boolean popup) {
         public WindowView(String id, String title, Rect bounds, boolean floating) {
-            this(id, title, bounds, floating, false);
+            this(id, title, bounds, floating, false, false);
+        }
+        public WindowView(String id, String title, Rect bounds, boolean floating, boolean modal) {
+            this(id, title, bounds, floating, modal, false);
         }
     }
     public record Frame(List<WindowView> windows, List<View> views) {
@@ -48,7 +64,7 @@ public final class UiSession {
         public WindowView windowAt(double x, double y) {
             for (int i = windows.size() - 1; i >= 0; i--) {
                 WindowView window = windows.get(i);
-                if (window.bounds().contains(x, y) || window.modal()) {
+                if (window.bounds().contains(x, y) || window.modal() || window.popup()) {
                     return window;
                 }
             }
@@ -90,7 +106,7 @@ public final class UiSession {
         WindowState(Window window, ToIntFunction<String> textWidth, boolean open) {
             definition = window;
             content = Layout.measure(window.root(), textWidth);
-            width = window.floating() ? Math.max(content.width(), textWidth.applyAsInt(window.title()) + 26)
+            width = window.floating() && !window.sideTab() ? Math.max(content.width(), textWidth.applyAsInt(window.title()) + 26)
                     : content.width();
             x = window.x();
             y = window.y();
@@ -98,7 +114,7 @@ public final class UiSession {
         }
 
         int height() {
-            return content.height() + (definition.floating() ? HEADER : 0);
+            return content.height() + (definition.floating() && !definition.sideTab() ? HEADER : 0);
         }
     }
 
@@ -126,7 +142,14 @@ public final class UiSession {
                 }
                 hasMain = true;
             }
-            windows.add(new WindowState(window, textWidth, !window.floating()));
+            WindowState state = new WindowState(window, textWidth, !window.floating() || window.sideTab());
+            if (window.sideTab() && hasMain) {
+                int index = 1;
+                while (index < windows.size() && windows.get(index).definition.sideTab()) index++;
+                windows.add(index, state);
+            } else {
+                windows.add(state);
+            }
         }
         if (!hasMain) {
             throw new IllegalArgumentException("A main window is required");
@@ -161,7 +184,7 @@ public final class UiSession {
         Map<String, WindowPosition> result = new LinkedHashMap<>();
         Rect main = bounds(windows.getFirst());
         for (WindowState state : windows) {
-            if (state.definition.floating() && !state.definition.modal()) {
+            if (state.definition.floating() && !state.definition.modal() && !state.definition.popup() && !state.definition.sideTab()) {
                 Rect current = bounds(state);
                 result.put(state.definition.id(), new WindowPosition(current.x() - main.x(), current.y() - main.y()));
             }
@@ -175,7 +198,7 @@ public final class UiSession {
         cancelDrag();
         for (WindowState state : windows) {
             WindowPosition position = positions.get(state.definition.id());
-            if (position != null && state.definition.floating() && !state.definition.modal()) {
+            if (position != null && state.definition.floating() && !state.definition.modal() && !state.definition.popup() && !state.definition.sideTab()) {
                 state.x = position.x();
                 state.y = position.y();
             }
@@ -185,13 +208,19 @@ public final class UiSession {
 
     public void toggle(String id) {
         WindowState state = state(id);
-        if (!state.definition.floating()) {
-            throw new IllegalArgumentException("The main window cannot be toggled");
+        if (!state.definition.floating() || state.definition.sideTab()) {
+            throw new IllegalArgumentException("The main window and side tabs cannot be toggled");
         }
         if (state.open) {
             close(state);
         } else {
             cancelDrag();
+            if (state.definition.modal()) {
+                // A popup from the previous interaction cannot remain above a new modal.
+                for (WindowState candidate : windows) {
+                    if (candidate.open && candidate.definition.popup()) close(candidate);
+                }
+            }
             state.open = true;
             raise(state);
         }
@@ -205,9 +234,9 @@ public final class UiSession {
         if (state.definition.floating()) {
             windows.remove(state);
             int index = windows.size();
-            if (!state.definition.modal()) {
+            if (!state.definition.modal() && !state.definition.popup()) {
                 for (int i = 0; i < windows.size(); i++) {
-                    if (windows.get(i).open && windows.get(i).definition.modal()) {
+                    if (windows.get(i).open && (windows.get(i).definition.modal() || windows.get(i).definition.popup())) {
                         index = i;
                         break;
                     }
@@ -229,7 +258,14 @@ public final class UiSession {
     public boolean escape() {
         for (int i = windows.size() - 1; i >= 0; i--) {
             WindowState state = windows.get(i);
-            if (state.definition.floating() && state.open) {
+            if (state.open && state.definition.popup()) {
+                close(state);
+                return true;
+            }
+        }
+        for (int i = windows.size() - 1; i >= 0; i--) {
+            WindowState state = windows.get(i);
+            if (state.definition.floating() && !state.definition.sideTab() && state.open) {
                 close(state);
                 return true;
             }
@@ -282,7 +318,7 @@ public final class UiSession {
             if (window.id().equals(view.windowId())) {
                 return true;
             }
-            if (window.modal() || window.bounds().overlaps(view.bounds())) {
+            if (window.modal() || window.popup() || window.bounds().overlaps(view.bounds())) {
                 return false;
             }
         }
@@ -297,6 +333,16 @@ public final class UiSession {
         if (button == 0) {
             focusedId = null;
             keyboardFocus = false;
+        }
+        for (int i = windows.size() - 1; i >= 0; i--) {
+            WindowState popup = windows.get(i);
+            if (popup.open && popup.definition.popup()) {
+                if (!bounds(popup).contains(x, y)) {
+                    close(popup);
+                    return true;
+                }
+                break;
+            }
         }
         WindowView hit = frame().windowAt(x, y);
         if (hit == null) {
@@ -357,6 +403,11 @@ public final class UiSession {
             return new Rect(maxX / 2, maxY / 2, state.width, state.height());
         }
         Rect main = bounds(windows.getFirst());
+        if (state.definition.sideTab()) {
+            return new Rect((int) Math.clamp((long) main.x() + state.x, Integer.MIN_VALUE, Integer.MAX_VALUE),
+                    (int) Math.clamp((long) main.y() + state.y, Integer.MIN_VALUE, Integer.MAX_VALUE),
+                    state.width, state.height());
+        }
         return new Rect((int) Math.clamp((long) main.x() + state.x, 0, maxX), (int) Math.clamp((long) main.y() + state.y, 0, maxY),
                 state.width, state.height());
     }
@@ -370,7 +421,7 @@ public final class UiSession {
         for (WindowState state : windows) {
             if (state.open) {
                 Window window = state.definition;
-                open.add(new WindowView(window.id(), window.title(), bounds(state), window.floating(), window.modal()));
+                open.add(new WindowView(window.id(), window.title(), bounds(state), window.floating() && !window.sideTab(), window.modal(), window.popup()));
             }
         }
         for (int i = 0; i < open.size(); i++) {
