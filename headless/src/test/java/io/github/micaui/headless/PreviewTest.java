@@ -159,6 +159,8 @@ class PreviewTest {
         }, io.github.micaui.core.Theme.VANILLA);
         assertEquals("FULL", result.frame().view("meter").node().customWidget().previewSupport().name());
         assertFalse(result.layoutJson().contains("PREVIEW_SUPPORT_UNDECLARED"));
+        assertTrue(result.layoutJson().contains("\"widget\":\"native-detail\""));
+        assertTrue(result.layoutJson().contains("UNSUPPORTED_RENDER_COMMAND"));
     }
 
     @Test

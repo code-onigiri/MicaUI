@@ -2,6 +2,7 @@ package io.github.micaui.core;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -110,6 +111,7 @@ public final class UiSession {
 
     private static final class WindowState {
         final Window definition;
+        UI.Node root;
         Layout.Measured content;
         final int titleWidth;
         int width;
@@ -124,7 +126,8 @@ public final class UiSession {
 
         WindowState(Window window, ToIntFunction<String> textWidth, boolean open) {
             definition = window;
-            content = Layout.measure(window.root(), textWidth);
+            root = window.root();
+            content = Layout.measure(root, textWidth);
             titleWidth = textWidth.applyAsInt(window.title());
             width = window.floating() && !window.sideTab() ? Math.max(content.width(), titleWidth + 26)
                     : content.width();
@@ -152,6 +155,8 @@ public final class UiSession {
     private String focusedId;
     private boolean keyboardFocus;
     private boolean disposed;
+    private final Map<WindowState, UI.Node> pendingRoots = new LinkedHashMap<>();
+    private boolean applyingLayout;
     private boolean layoutPending;
     private long layoutRevision;
     private boolean externalGesture;
@@ -195,7 +200,7 @@ public final class UiSession {
                         .orElseThrow(() -> new IllegalArgumentException("Unknown popup owner: " + ownerId));
             }
         }
-        for (WindowState window : windows) if (window.open) visitCustom(window.definition.root(), CustomWidget::mount);
+        for (WindowState window : windows) if (window.open) visitCustom(window.root, CustomWidget::mount);
     }
 
     private static void visitCustom(UI.Node node, Consumer<CustomWidget> operation) {
@@ -216,12 +221,13 @@ public final class UiSession {
         if (disposed) return;
         cancelDrag();
         for (WindowState window : windows) {
-            if (window.open) visitCustom(window.definition.root(), CustomWidget::unmount);
-            visitCustom(window.definition.root(), CustomWidget::dispose);
+            if (window.open) visitCustom(window.root, CustomWidget::unmount);
+            visitCustom(window.root, CustomWidget::dispose);
             window.open = false;
         }
         focusedId = null;
         frame = null;
+        pendingRoots.clear();
         disposed = true;
     }
 
@@ -253,6 +259,28 @@ public final class UiSession {
         layoutRevision++;
     }
 
+    /**
+     * Queues an updated immutable tree. Reuse custom widget instances at the same ID
+     * to retain their state. Multiple replacements are validated together at the next safe point.
+     */
+    public void replaceRoot(String windowId, UI.Node root) {
+        Objects.requireNonNull(root);
+        WindowState window = state(windowId);
+        requestLayout();
+        pendingRoots.put(window, root);
+    }
+
+    private static Map<String, CustomWidget> customWidgets(UI.Node root) {
+        var result = new LinkedHashMap<String, CustomWidget>();
+        collectCustomWidgets(root, result);
+        return result;
+    }
+
+    private static void collectCustomWidgets(UI.Node node, Map<String, CustomWidget> result) {
+        if (node.kind() == UI.Kind.CUSTOM) result.put(node.id(), node.customWidget());
+        for (UI.Node child : node.children()) collectCustomWidgets(child, result);
+    }
+
     /** The host brackets native slot gestures so their coordinates remain stable. */
     public void beginExternalGesture() {
         if (disposed || externalGesture || capture != null || customCapture != null || dispatchingPointer)
@@ -265,13 +293,61 @@ public final class UiSession {
     /** Applies a pending request at a safe point; returns false while an input gesture is active. */
     public boolean applyPendingLayout() {
         if (disposed) throw new IllegalStateException("Session is disposed");
-        if (!layoutPending || externalGesture || capture != null || customCapture != null || dispatchingPointer) return false;
+        if (!layoutPending || externalGesture || capture != null || customCapture != null || dispatchingPointer || applyingLayout) return false;
+        applyingLayout = true;
+        try {
+            return updateLayout();
+        } finally {
+            applyingLayout = false;
+        }
+    }
+
+    private boolean updateLayout() {
         long revision = layoutRevision;
-        // Compute everything before modifying the live layout, so a failing extension cannot partially update it.
-        var measured = new ArrayList<Layout.Measured>(windows.size());
-        for (WindowState window : windows) measured.add(Layout.measure(window.definition.root(), textWidth));
-        for (int i = 0; i < windows.size(); i++) {
-            WindowState window = windows.get(i);
+        var replacements = new LinkedHashMap<>(pendingRoots);
+        var order = List.copyOf(windows);
+        var measured = new ArrayList<Layout.Measured>(order.size());
+        if (!replacements.isEmpty()) {
+            var ids = new HashSet<String>();
+            var slots = new HashSet<Integer>();
+            var widgets = new IdentityHashMap<CustomWidget, String>();
+            for (WindowState window : order) {
+                ids.add(window.definition.id());
+                customWidgets(window.root).forEach((id, widget) -> widgets.put(widget, id));
+            }
+            var activeWidgets = new IdentityHashMap<CustomWidget, String>();
+            for (WindowState window : order) {
+                UI.Node root = replacements.getOrDefault(window, window.root);
+                validate(root, ids, slots);
+                var previous = customWidgets(window.root);
+                customWidgets(root).forEach((id, widget) -> {
+                    if (activeWidgets.put(widget, id) != null || widgets.containsKey(widget) && previous.get(id) != widget) {
+                        throw new IllegalArgumentException("Custom widget must belong to one stable ID: " + id);
+                    }
+                });
+            }
+        }
+        for (WindowState window : order) measured.add(Layout.measure(replacements.getOrDefault(window, window.root), textWidth));
+        var lifecycle = new ArrayList<Runnable>();
+        for (int i = 0; i < order.size(); i++) {
+            WindowState window = order.get(i);
+            UI.Node replacement = replacements.get(window);
+            if (replacement != null && replacement != window.root) {
+                var previous = customWidgets(window.root);
+                var next = customWidgets(replacement);
+                previous.forEach((id, widget) -> {
+                    if (next.get(id) == widget) return;
+                    if (id.equals(focusedId)) focusedId = null;
+                    lifecycle.add(() -> {
+                        if (window.open) widget.unmount();
+                        widget.dispose();
+                    });
+                });
+                next.forEach((id, widget) -> {
+                    if (window.open && previous.get(id) != widget) lifecycle.add(widget::mount);
+                });
+                window.root = replacement;
+            }
             window.content = measured.get(i);
             if (!window.customSize) {
                 int chromeWidth = window.definition.floating() && !window.definition.sideTab()
@@ -280,8 +356,12 @@ public final class UiSession {
                 window.height = window.content.height() + (window.definition.floating() && !window.definition.sideTab() ? HEADER : 0);
             }
         }
+        replacements.forEach((window, root) -> {
+            if (pendingRoots.get(window) == root) pendingRoots.remove(window);
+        });
         layoutPending = layoutRevision != revision;
         frame = null;
+        lifecycle.forEach(Runnable::run);
         return true;
     }
 
@@ -387,7 +467,7 @@ public final class UiSession {
                 }
             }
             state.open = true;
-            visitCustom(state.definition.root(), CustomWidget::mount);
+            visitCustom(state.root, CustomWidget::mount);
             raise(state);
         }
     }
@@ -422,7 +502,7 @@ public final class UiSession {
             cancelDrag();
         }
         if (customCapture != null && customCapture.windowId().equals(state.definition.id())) cancelDrag();
-        visitCustom(state.definition.root(), CustomWidget::unmount);
+        visitCustom(state.root, CustomWidget::unmount);
         state.open = false;
         frame = null;
     }

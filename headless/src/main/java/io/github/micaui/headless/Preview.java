@@ -99,6 +99,7 @@ public final class Preview {
             case "--furnace" -> "furnace";
             case "--resources" -> "resources";
             case "--relayout" -> "relayout";
+            case "--relayout-expanded" -> "relayout-expanded";
             case "--washer-fixture" -> "washer-fixture";
             default -> "washer";
         };
@@ -106,7 +107,7 @@ public final class Preview {
         int first = sample.equals("washer") ? 0 : 1;
         if (args.length > first + 2) {
             throw new IllegalArgumentException(
-                    "Usage: Preview [--furnace|--resources|--relayout|--washer-fixture] [output-directory] [minecraft-client-jar]");
+                    "Usage: Preview [--furnace|--resources|--relayout|--relayout-expanded|--washer-fixture] [output-directory] [minecraft-client-jar]");
         }
         Path directory = args.length > first ? Path.of(args[first])
                 : Path.of("build/micaui", sample);
@@ -131,12 +132,16 @@ public final class Preview {
                 case "resources" -> ResourceMonitorUi.open(raster::textWidth,
                         Binding.constant(new ResourceAmount(6_000, 8_000, "mB", ResourceMonitorUi.WATER_COLOR)),
                         Binding.constant(new ResourceAmount(80_000, 100_000, "FE", ResourceMonitorUi.ENERGY_COLOR)));
-                case "relayout" -> RelayoutDemoUi.open(raster::textWidth);
+                case "relayout", "relayout-expanded" -> RelayoutDemoUi.open(raster::textWidth);
                 default -> WasherUi.open(raster::textWidth);
             };
             session.resize(WIDTH, HEIGHT);
             if (sample.equals("washer-fixture")) {
                 placeWasherWindows(session);
+            }
+            if (sample.equals("relayout-expanded")) {
+                RelayoutDemoUi.action(session, "resize-meter");
+                session.applyPendingLayout();
             }
             frame = session.frame();
             Painter.draw(frame, raster, 0.45);

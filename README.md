@@ -22,8 +22,8 @@ JDK 21 が必要です。Windows では `gradlew.bat` を使います。初回�
 - Java から `Preview.render` を使う場合は、最後の引数にクライアント JAR の `Path` を渡すオーバーロードで同じアセットを利用できます。省略した場合は近似描画です。独自 UI のスロットには、プレビュー用のアイテムを自動挿入しません。
 - Minecraft ではワールドに入り、チャットで `/micaui_demo` を実行します。手持ちのアイテムを入力・サービススロットに移せます。`Service`、`Info` と右側の `S` タブでウィンドウを開き、タイトルバーで移動し、`x` または Esc で閉じます。Service は右下をドラッグしてサイズを変更でき、タイトルバーの `p` で位置を固定できます。`Dialog` と `Menu` は Modal と Popup を試せます。
 - 通常のかまどを見ながら `/micaui_furnace` を実行すると、実際の精錬と連動する MicaUI の画面が開きます。
-- `/micaui_resources` は、サーバー上のサンプルタンクと蓄電量を表示します。
-- `/micaui_relayout` は独自 Widget のサイズ変更に合わせて実スロットが移動するデモです。`Resize meter` を押して確認できます。同じ定義は `:headless:previewRelayout` でプレビューできます。
+- `/micaui_resources` は、サーバー上のサンプルタンク、蓄電量、独自リソースの蒸気を表示します。
+- `/micaui_relayout` は独自 Widget のサイズ変更に合わせて実スロットが移動するデモです。`Resize meter` を押して確認できます。同じ定義は `:headless:previewRelayout` で、変更後は `:headless:previewRelayoutExpanded` でプレビューできます。
 - Tab / Shift+Tab でボタン間のフォーカスを移動し、Enter または Space で操作します。
 - デモの機械インベントリは画面ごとの一時領域です。閉じると内容物をプレイヤーに返します。加工の進捗と Headless のアイテムは固定の表示用データです。
 

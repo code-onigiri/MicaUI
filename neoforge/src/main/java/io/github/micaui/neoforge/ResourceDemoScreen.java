@@ -13,6 +13,6 @@ final class ResourceDemoScreen extends MicaContainerScreen<ResourceDemoMenu> {
 
     @Override
     protected UiSession createSession(Font font) {
-        return ResourceMonitorUi.open(font::width, menu::water, menu::energy);
+        return ResourceMonitorUi.open(font::width, menu::water, menu::energy, menu::steam);
     }
 }

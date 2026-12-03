@@ -8,9 +8,9 @@
 - `MinecraftPainter` はゲーム内描画へのアクセスを提供する。共通 Widget の描画時に `painter instanceof MinecraftPainter` で分岐し、それ以外では通常の `Painter` による目に見える代替描画を行う。代替描画は開発者の責任であり、完全な自動検出はない。
 - `Component` は再利用する Java Builder の生成、`ExtensionPoint<T>` は Mod が明示的に公開する拡張箇所への登録を提供する。異なる Component インスタンスでは Widget ID が重ならないようにする。
 - `kotlin-dsl` は Core と独立したモジュールで、Java Builder と同じ UI ツリーを生成する。Kotlin のランタイムは Core や NeoForge の利用者には必須ではない。DSL で直接扱わない Builder は `add(UI....)` を使える。
-- 独自リソースには固定 enum を要求しない。`Binding<T>` と独自 Widget を使って表示専用モデルを受け取る。保存・同期・操作のサーバー側実装は Mod が担当する。
+- 独自リソースには固定 enum を要求しない。`Binding<T>` と独自 Widget を使って表示専用モデルを受け取る。NeoForge 側の `ResourceSnapshot.codec(valueCodec)` は Mod 独自の `StreamCodec` に Menu ID を付ける。`playToClient` で登録し、ハンドラーから `snapshot.apply(player, Menu.class, Menu::acceptReading)` を呼ぶと、現在開いている Menu の型と ID が一致したクライアントにだけ反映する。デモの蒸気は 32 ビットを超える数量と温度を一つのスナップショットで送り、表示は Binding から読む。送信する状態と操作権限は Mod のサーバー側が管理する。
 - `Preview.render` は任意の `UiSession`、サイズ、Scale、Theme を受け取り PNG とレイアウト JSON を生成する。Minecraft 1.21.1 クライアント JAR を渡すオーバーロードは、CLI と同じ標準 GUI テクスチャと ASCII フォントを使う。JAR がない場合や非 ASCII の文字は近似表示になる。任意の UI には仮アイテムを自動で挿入しない。
-- 内容の寸法が変化したときは `session.requestLayout()` を呼ぶ。NeoForge Screen は安全なタイミングで再計測し、描画とスロット入力を同じ結果に更新する。Native スロットや Widget のドラッグ中は反映を保留し、リリース後に適用する。Headless の手動操作では安全な時点で `session.applyPendingLayout()` を呼ぶ。再計測に失敗しても途中のウィンドウだけが更新されることはない。これはツリーの要素を追加・削除する API ではない。
+- 内容の寸法が変化したときは `session.requestLayout()` を呼ぶ。NeoForge Screen は安全なタイミングで再計測し、描画とスロット入力を同じ結果に更新する。Native スロットや Widget のドラッグ中は反映を保留し、リリース後に適用する。Headless の手動操作では安全な時点で `session.applyPendingLayout()` を呼ぶ。再計測に失敗しても途中のウィンドウだけが更新されることはない。要素を追加・削除する場合は `session.replaceRoot(windowId, node)` で新しい定義を予約する。ドラッグ中は保留し、複数ウィンドウの変更は同じタイミングで検証する。同じウィンドウで ID とインスタンスを保った独自 Widget は状態を保持する。取り除いたインスタンスは破棄し、再追加には新しいインスタンスを作る。実スロットを再表示する場合は既存 Menu のスロット ID を使う。
 - 独自 Widget の `previewSupport()` で `FULL`、`APPROXIMATE`、`NATIVE_ONLY` を宣言できる。未宣言の場合も診断を出す。Native 専用の Widget は Headless でプレースホルダーを描画し、`layout.json` に Widget ID と診断を出力する。再現度は開発者の宣言に基づき、描画の一致を自動証明するものではない。
 
 ```java
@@ -48,4 +48,8 @@ Headless の文字と配置を修正後、同じ 854×480 / GUI Scale 2、同じ
 
 Washer の既定プレビューも実画面の初期状態に合わせ、追加ウィンドウを閉じ、仮アイテムを表示しない。両ウィンドウと仮アイテムを使う従来の状態は `:headless:previewWasherFixture` で選べる。Minecraft のアセットがある Gradle 実行環境ではクライアント JAR を自動検出し、他の環境では近似の診断を出す。非 ASCII と ASCII が混ざる文字列では、ASCII 部分のみ Minecraft フォントを使う。
 
-外部 Mod からの Native Rendering と Kotlin DSL の実ゲーム表示はまだ検証していない。独自リソースの同期用 Codec と、既存ツリーの動的な子要素の追加・削除は未実装。完全な拡張 API として安定版を宣言するには、これらと外部 Mod の実使用を検証する必要がある。
+動的な追加・削除と Widget のライフサイクル、入力中の更新保留、無効なスロット ID 重複の拒否を Core で検証する。Kotlin で記述した Component とリソース表示を Headless で実行し、動的な更新後の座標と JSON を検証する。`previewRelayoutExpanded` は Minecraft 専用部品の代替表示も出力する。
+
+全モジュールのビルドと自動テスト 53 件、および蒸気画面と動的レイアウトの展開後プレビューの生成に成功した。Minecraft 1.21.1 の統合サーバーでは、展開時に銅インゴットのネイティブ描画を追加し、折りたたむと消えることを確認した。展開中の実スロットに入れたアイテムは折りたたみ後も同じスロットに保持された。リソース画面では、32 ビットを超える蒸気量と温度の継続更新を確認した。画像は `neoforge/build/micaui/phase4/` に出力した。
+
+Phase 4 の実装項目は完了。外部 Mod への組み込み、Kotlin 定義の実ゲーム実行、専用サーバーでの複数プレイヤー検証は未実施。

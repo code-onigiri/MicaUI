@@ -1,6 +1,7 @@
 package io.github.micaui.dsl
 
 import io.github.micaui.core.Binding
+import io.github.micaui.core.Component
 import io.github.micaui.core.CustomLayout
 import io.github.micaui.core.CustomWidget
 import io.github.micaui.core.ResourceAmount
@@ -16,16 +17,26 @@ class Scope internal constructor(private val builder: UI.Builder) {
     var gap: Int = 0
     var width: Int = -1
     var height: Int = -1
+    var minWidth: Int = 0
+    var minHeight: Int = 0
+    var maxWidth: Int = Int.MAX_VALUE
+    var maxHeight: Int = Int.MAX_VALUE
+    var tickMarks: Int = 0
     var grow: Int = 0
     var shrink: Int = 0
     private val children = mutableListOf<UI.Builder>()
 
     fun add(child: UI.Builder) { children += child }
+    fun component(component: Component) = add(UI.component(component))
     fun label(id: String, text: String) = add(UI.label(id, text))
     fun button(id: String, text: String) = add(UI.button(id, text))
     fun itemSlot(id: String, slotId: Int) = add(UI.slot(id, slotId))
     fun progressArrow(id: String, progress: Binding<Double>? = null) = add(
         if (progress == null) UI.progressArrow(id) else UI.progressArrow(id, progress))
+    fun progressBar(id: String, progress: Binding<Double>, init: Scope.() -> Unit = {}) =
+        add(scope(UI.progressBar(id, progress), init))
+    fun fuelIndicator(id: String, remaining: Binding<Double>) = add(UI.fuelIndicator(id, remaining))
+    fun resourceLabel(id: String, value: Binding<ResourceAmount>) = add(UI.resourceLabel(id, value))
     fun playerInventory(firstSlot: Int) = add(UI.playerInventory(firstSlot))
     fun fluidTank(id: String, value: Binding<ResourceAmount>, init: Scope.() -> Unit = {}) = add(scope(UI.fluidTank(id, value), init))
     fun energyBar(id: String, value: Binding<ResourceAmount>, init: Scope.() -> Unit = {}) = add(scope(UI.energyBar(id, value), init))
@@ -38,8 +49,8 @@ class Scope internal constructor(private val builder: UI.Builder) {
 
     internal fun finish(): UI.Builder {
         builder.padding(padding).gap(gap).grow(grow).shrink(shrink)
-        if (width >= 0) builder.width(width)
-        if (height >= 0) builder.height(height)
+        builder.width(width).height(height).minWidth(minWidth).minHeight(minHeight)
+            .maxWidth(maxWidth).maxHeight(maxHeight).tickMarks(tickMarks)
         builder.children(*children.toTypedArray())
         return builder
     }

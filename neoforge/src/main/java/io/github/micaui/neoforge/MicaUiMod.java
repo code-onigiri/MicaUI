@@ -34,6 +34,7 @@ public final class MicaUiMod {
 
     public MicaUiMod(IEventBus modBus) {
         MENUS.register(modBus);
+        modBus.addListener(SteamReadingPayload::register);
         NeoForge.EVENT_BUS.addListener(MicaUiMod::registerCommands);
     }
 
