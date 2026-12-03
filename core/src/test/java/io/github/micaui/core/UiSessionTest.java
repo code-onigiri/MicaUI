@@ -146,4 +146,26 @@ class UiSessionTest {
         assertTrue(ui.moveFocus(false));
         assertEquals("button", ui.focusedId());
     }
+
+    @Test
+    void savedPositionRestoresWithoutOpeningTheWindowAndClampsToViewport() {
+        session.toggle(WasherUi.SERVICE_WINDOW);
+        Rect before = session.frame().windows().getLast().bounds();
+        session.press(before.x() + 4, before.y() + 4, 0, id -> fail(id));
+        session.drag(before.x() + 84, before.y() + 34);
+        session.cancelDrag();
+        Rect moved = session.frame().windows().getLast().bounds();
+        var positions = session.windowPositions();
+        var reopened = WasherUi.open(text -> text.length() * 6);
+        reopened.restoreWindowPositions(positions);
+        reopened.resize(427, 240);
+        assertNull(reopened.frame().view("service-slot"));
+        reopened.toggle(WasherUi.SERVICE_WINDOW);
+        assertEquals(moved, reopened.frame().windows().getLast().bounds());
+        reopened.restoreWindowPositions(java.util.Map.of(WasherUi.SERVICE_WINDOW,
+                new UiSession.WindowPosition(Integer.MAX_VALUE, Integer.MIN_VALUE)));
+        Rect clamped = reopened.frame().windows().getLast().bounds();
+        assertEquals(427, clamped.right());
+        assertEquals(0, clamped.y());
+    }
 }

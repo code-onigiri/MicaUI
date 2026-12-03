@@ -3,6 +3,8 @@ package io.github.micaui.core;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -150,6 +152,35 @@ public final class UiSession {
             viewport = resized;
             frame = null;
         }
+    }
+
+    /** Position relative to the centered main window, in logical GUI pixels. */
+    public record WindowPosition(int x, int y) {}
+
+    public Map<String, WindowPosition> windowPositions() {
+        Map<String, WindowPosition> result = new LinkedHashMap<>();
+        Rect main = bounds(windows.getFirst());
+        for (WindowState state : windows) {
+            if (state.definition.floating() && !state.definition.modal()) {
+                Rect current = bounds(state);
+                result.put(state.definition.id(), new WindowPosition(current.x() - main.x(), current.y() - main.y()));
+            }
+        }
+        return Map.copyOf(result);
+    }
+
+    /** Applies known floating-window positions without reopening windows or restoring input state. */
+    public void restoreWindowPositions(Map<String, WindowPosition> positions) {
+        Objects.requireNonNull(positions);
+        cancelDrag();
+        for (WindowState state : windows) {
+            WindowPosition position = positions.get(state.definition.id());
+            if (position != null && state.definition.floating() && !state.definition.modal()) {
+                state.x = position.x();
+                state.y = position.y();
+            }
+        }
+        frame = null;
     }
 
     public void toggle(String id) {
@@ -326,7 +357,7 @@ public final class UiSession {
             return new Rect(maxX / 2, maxY / 2, state.width, state.height());
         }
         Rect main = bounds(windows.getFirst());
-        return new Rect(Math.clamp(main.x() + state.x, 0, maxX), Math.clamp(main.y() + state.y, 0, maxY),
+        return new Rect((int) Math.clamp((long) main.x() + state.x, 0, maxX), (int) Math.clamp((long) main.y() + state.y, 0, maxY),
                 state.width, state.height());
     }
 

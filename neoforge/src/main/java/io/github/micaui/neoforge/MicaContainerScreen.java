@@ -40,6 +40,19 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
 
     protected abstract UiSession createSession(Font font);
 
+    protected void restoreWindowState(UiSession session) {}
+
+    protected void saveWindowState(UiSession session) {}
+
+    @Override
+    public void removed() {
+        if (session != null) {
+            session.cancelDrag();
+            saveWindowState(session);
+        }
+        super.removed();
+    }
+
     protected void onAction(UiSession session, String id) {}
 
     protected double fallbackProgress() {
@@ -50,6 +63,7 @@ public abstract class MicaContainerScreen<T extends AbstractContainerMenu> exten
     protected void init() {
         if (session == null) {
             session = createSession(font);
+            restoreWindowState(session);
             visibleSlots = new boolean[menu.slots.size()];
         }
         session.cancelDrag();
