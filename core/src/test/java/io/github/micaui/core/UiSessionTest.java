@@ -126,4 +126,24 @@ class UiSessionTest {
         assertNull(session.focusedId());
         assertFalse(session.moveFocus(false));
     }
+
+    @Test
+    void modalBlocksOutsideClicksSlotsAndFocusUntilEscape() {
+        var main = UI.panel("body").children(UI.button("button", "Open"), UI.slot("slot", 0)).build();
+        var dialog = UI.panel("dialog-body").children(UI.button("confirm", "Confirm")).build();
+        var ui = new UiSession(List.of(
+                new UiSession.Window("main", "", main, 0, 0, false),
+                new UiSession.Window("dialog", "Confirm", dialog, 70, 0, true, true)), String::length);
+        ui.resize(300, 200);
+        Rect slot = ui.frame().view("slot").bounds();
+        ui.toggle("dialog");
+        assertNull(ui.frame().slotAt(slot.x(), slot.y()));
+        assertTrue(ui.press(0, 0, 0, id -> fail(id)));
+        assertTrue(ui.moveFocus(false));
+        assertEquals("confirm", ui.focusedId());
+        assertTrue(ui.escape());
+        assertNotNull(ui.frame().slotAt(slot.x(), slot.y()));
+        assertTrue(ui.moveFocus(false));
+        assertEquals("button", ui.focusedId());
+    }
 }

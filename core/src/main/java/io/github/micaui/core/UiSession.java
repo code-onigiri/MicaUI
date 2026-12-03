@@ -12,11 +12,18 @@ import java.util.function.ToIntFunction;
 public final class UiSession {
     private static final int HEADER = 17;
 
-    public record Window(String id, String title, UI.Node root, int x, int y, boolean floating) {
+    public record Window(String id, String title, UI.Node root, int x, int y, boolean floating, boolean modal) {
+        public Window(String id, String title, UI.Node root, int x, int y, boolean floating) {
+            this(id, title, root, x, y, floating, false);
+        }
+
         public Window {
             Objects.requireNonNull(id);
             Objects.requireNonNull(title);
             Objects.requireNonNull(root);
+            if (modal && !floating) {
+                throw new IllegalArgumentException("Modal windows must be floating");
+            }
         }
     }
 
@@ -25,7 +32,11 @@ public final class UiSession {
             this(windowId, node, bounds, parentId, visible, bounds);
         }
     }
-    public record WindowView(String id, String title, Rect bounds, boolean floating) {}
+    public record WindowView(String id, String title, Rect bounds, boolean floating, boolean modal) {
+        public WindowView(String id, String title, Rect bounds, boolean floating) {
+            this(id, title, bounds, floating, false);
+        }
+    }
     public record Frame(List<WindowView> windows, List<View> views) {
         public Frame {
             windows = List.copyOf(windows);
@@ -35,7 +46,7 @@ public final class UiSession {
         public WindowView windowAt(double x, double y) {
             for (int i = windows.size() - 1; i >= 0; i--) {
                 WindowView window = windows.get(i);
-                if (window.bounds().contains(x, y)) {
+                if (window.bounds().contains(x, y) || window.modal()) {
                     return window;
                 }
             }
@@ -149,6 +160,7 @@ public final class UiSession {
         if (state.open) {
             close(state);
         } else {
+            cancelDrag();
             state.open = true;
             raise(state);
         }
@@ -161,7 +173,16 @@ public final class UiSession {
     private void raise(WindowState state) {
         if (state.definition.floating()) {
             windows.remove(state);
-            windows.add(state);
+            int index = windows.size();
+            if (!state.definition.modal()) {
+                for (int i = 0; i < windows.size(); i++) {
+                    if (windows.get(i).open && windows.get(i).definition.modal()) {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+            windows.add(index, state);
             frame = null;
         }
     }
@@ -230,7 +251,7 @@ public final class UiSession {
             if (window.id().equals(view.windowId())) {
                 return true;
             }
-            if (window.bounds().overlaps(view.bounds())) {
+            if (window.modal() || window.bounds().overlaps(view.bounds())) {
                 return false;
             }
         }
@@ -255,7 +276,7 @@ public final class UiSession {
             return false;
         }
         WindowState state = state(hit.id());
-        if (button == 0 && hit.floating() && y < hit.bounds().y() + HEADER) {
+        if (button == 0 && hit.bounds().contains(x, y) && hit.floating() && y < hit.bounds().y() + HEADER) {
             if (x >= hit.bounds().right() - HEADER) {
                 close(state);
             } else {
@@ -318,7 +339,7 @@ public final class UiSession {
         for (WindowState state : windows) {
             if (state.open) {
                 Window window = state.definition;
-                open.add(new WindowView(window.id(), window.title(), bounds(state), window.floating()));
+                open.add(new WindowView(window.id(), window.title(), bounds(state), window.floating(), window.modal()));
             }
         }
         for (int i = 0; i < open.size(); i++) {
@@ -333,7 +354,7 @@ public final class UiSession {
                     // A native slot is atomic: hide the entire face on partial occlusion.
                     visible = visible && entry.clip().equals(entry.bounds());
                     for (int j = i + 1; visible && j < open.size(); j++) {
-                        visible = !open.get(j).bounds().overlaps(entry.bounds());
+                        visible = !open.get(j).modal() && !open.get(j).bounds().overlaps(entry.bounds());
                     }
                 }
                 views.add(new View(window.id(), entry.node(), entry.bounds(), entry.parentId(), visible, entry.clip()));
