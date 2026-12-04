@@ -11,4 +11,7 @@ dependencies {
 }
 
 kotlin { jvmToolchain(21) }
-test { useJUnitPlatform() }
+test {
+    useJUnitPlatform()
+    systemProperty 'java.awt.headless', 'true'
+}

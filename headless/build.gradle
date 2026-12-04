@@ -5,7 +5,7 @@ dependencies { implementation project(':core') }
 application { mainClass = 'io.github.micaui.headless.Preview' }
 
 ['preview': 'washer', 'previewWasherFixture': 'washer-fixture', 'previewFurnace': 'furnace', 'previewResources': 'resources', 'previewRelayout': 'relayout',
- 'previewRelayoutExpanded': 'relayout-expanded'].each { taskName, sample ->
+ 'previewRelayoutExpanded': 'relayout-expanded', 'simulateWasher': 'simulate-washer'].each { taskName, sample ->
     tasks.register(taskName, JavaExec) {
         dependsOn classes
         classpath = sourceSets.main.runtimeClasspath
@@ -14,7 +14,8 @@ application { mainClass = 'io.github.micaui.headless.Preview' }
         if (sample != 'washer') {
             args "--${sample}"
         }
-        args layout.buildDirectory.dir("micaui/${sample}").get().asFile.absolutePath
+        def outputName = sample == 'simulate-washer' ? 'washer-simulation' : sample
+        args layout.buildDirectory.dir("micaui/${outputName}").get().asFile.absolutePath
         def clientJar = providers.gradleProperty('minecraftClientJar').getOrNull()
         if (clientJar == null && !providers.gradleProperty('micauiApproximate').isPresent()) {
             def candidates = [

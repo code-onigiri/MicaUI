@@ -95,19 +95,24 @@ public final class Preview {
     }
 
     public static void main(String[] args) throws IOException {
+        if (args.length > 0 && args[0].equals("--diff")) {
+            SnapshotDiff.run(args);
+            return;
+        }
         String sample = args.length == 0 ? "washer" : switch (args[0]) {
             case "--furnace" -> "furnace";
             case "--resources" -> "resources";
             case "--relayout" -> "relayout";
             case "--relayout-expanded" -> "relayout-expanded";
             case "--washer-fixture" -> "washer-fixture";
+            case "--simulate-washer" -> "washer-simulation";
             default -> "washer";
         };
         boolean furnace = sample.equals("furnace");
         int first = sample.equals("washer") ? 0 : 1;
         if (args.length > first + 2) {
             throw new IllegalArgumentException(
-                    "Usage: Preview [--furnace|--resources|--relayout|--relayout-expanded|--washer-fixture] [output-directory] [minecraft-client-jar]");
+                    "Usage: Preview [--furnace|--resources|--relayout|--relayout-expanded|--washer-fixture|--simulate-washer] [output-directory] [minecraft-client-jar]");
         }
         Path directory = args.length > first ? Path.of(args[first])
                 : Path.of("build/micaui", sample);
@@ -143,8 +148,9 @@ public final class Preview {
                 RelayoutDemoUi.action(session, "resize-meter");
                 session.applyPendingLayout();
             }
+            if (sample.equals("washer-simulation")) WasherScenario.run(session);
             frame = session.frame();
-            Painter.draw(frame, raster, 0.45);
+            Painter.draw(frame, raster, 0.45, session.focusIndicatorId());
         } finally {
             graphics.dispose();
         }

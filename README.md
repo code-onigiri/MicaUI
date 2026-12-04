@@ -41,3 +41,5 @@ JDK 21 が必要です。Windows では `gradlew.bat` を使います。初回�
 ウィンドウ管理の対応範囲と検証状況は [Phase 3](docs/PHASE-3.md) を参照してください。
 
 独自 Widget、レイアウト、テーマ、Kotlin DSL とプレビュー API は [Phase 4](docs/PHASE-4.md) を参照してください。
+
+操作シミュレーションと PNG の差分比較は [Phase 5](docs/PHASE-5.md) を参照してください。Washer の回帰シナリオは `./gradlew -PheadlessOnly :headless:simulateWasher` で実行できます。
