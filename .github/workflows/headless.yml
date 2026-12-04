@@ -1,0 +1,26 @@
+name: Headless checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run tests and simulate the Washer
+        run: ./gradlew --no-daemon -PheadlessOnly -PmicauiApproximate build :headless:simulateWasher
+      - name: Upload Washer preview
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: washer-simulation
+          path: headless/build/micaui/washer-simulation/
